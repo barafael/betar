@@ -1,10 +1,10 @@
 //! Fighters, legionaries, banners and the dust of battle.
 
+use crate::air::Paint;
 use crate::lowpoly::{Lp, Rgb, hash};
-use crate::scene::Paint;
 use crate::session::Session;
 use crate::terrain::{BUILD, ground, region_pos};
-use betar_rules::{ColumnId, RegionId};
+use betar_rules::{ColumnId, Holder, RegionId};
 use bevy::prelude::*;
 
 pub struct UnitsPlugin;
@@ -157,8 +157,12 @@ fn flag_spot(r: RegionId) -> Vec2 {
     }
 }
 
+fn spot(r: RegionId, offset: Vec2) -> Vec2 {
+    region_pos(r).xz() + offset * BUILD
+}
+
 fn on_ground(r: RegionId, offset: Vec2) -> Vec3 {
-    let p = region_pos(r).xz() + offset * BUILD;
+    let p = spot(r, offset);
     ground(p.x, p.y)
 }
 
@@ -194,14 +198,14 @@ fn sync_regions(
                 commands.entity(e).despawn();
             }
         }
-        let mut place = |mesh: &Handle<Mesh>, p: Vec3, yaw: f32| {
+        let mut place = |mesh: &Handle<Mesh>, p: Vec3, yaw: f32, scale: f32| {
             commands
                 .spawn((
                     Mesh3d(mesh.clone()),
                     MeshMaterial3d(paint.0.clone()),
                     Transform::from_translation(p)
                         .with_rotation(Quat::from_rotation_y(yaw))
-                        .with_scale(Vec3::splat(SCALE)),
+                        .with_scale(Vec3::splat(scale)),
                     OfRegion(r),
                 ))
                 .id()
@@ -211,6 +215,7 @@ fn sync_regions(
                 &figures.tunnel,
                 on_ground(r, rebel_spot(r) - Vec2::Y * 0.2),
                 0.0,
+                SCALE,
             );
         }
         for i in 0..reg.fighters.min(14) as u32 {
@@ -226,25 +231,25 @@ fn sync_regions(
                 &figures.rebel,
                 on_ground(r, rebel_spot(r) + o) - Vec3::Y * sink,
                 a - 0.5,
+                SCALE,
             );
         }
         for i in 0..reg.garrison.min(12) {
             let o = Vec2::new((i % 2) as f32 * 0.28, (i / 2) as f32 * 0.27 - 0.7);
-            place(&figures.legionary, on_ground(r, garrison_spot(r) + o), 0.9);
+            place(
+                &figures.legionary,
+                on_ground(r, garrison_spot(r) + o),
+                0.9,
+                SCALE,
+            );
         }
-        let flag = if reg.free {
-            Some(&figures.flag_rebel)
-        } else if reg.garrison > 0 {
-            Some(&figures.flag_roman)
-        } else {
-            None
+        let flag = match reg.holder() {
+            Holder::Rebels => &figures.flag_rebel,
+            Holder::Romans => &figures.flag_roman,
+            Holder::Nobody => continue,
         };
-        if let Some(mesh) = flag {
-            let e = place(mesh, on_ground(r, flag_spot(r)), 0.0);
-            let p = on_ground(r, flag_spot(r));
-            let t = Transform::from_translation(p).with_scale(Vec3::splat(0.68));
-            commands.entity(e).insert((Flag, t));
-        }
+        let e = place(flag, on_ground(r, flag_spot(r)), 0.0, 0.68);
+        commands.entity(e).insert(Flag);
     }
 }
 
@@ -274,8 +279,7 @@ fn sync_columns(
     }
     for (i, c) in columns.iter().enumerate() {
         let before = columns[..i].iter().filter(|o| o.at == c.at).count() as f32;
-        let goal =
-            region_pos(c.at).xz() + BUILD * (column_spot(c.at) + Vec2::new(0.75, -0.95) * before);
+        let goal = spot(c.at, column_spot(c.at) + Vec2::new(0.75, -0.95) * before);
         let e = match views.iter_mut().find(|(_, w)| w.id == c.id) {
             Some((e, mut w)) => {
                 w.goal = goal;
@@ -332,9 +336,7 @@ fn march(time: Res<Time>, mut views: Query<(&ColumnView, &mut Transform)>) {
         tf.translation = ground(next.x, next.y) + Vec3::Y * 0.02;
         tf.translation.y += 0.03 * (time.elapsed_secs() * 14.0).sin().abs();
         let face = Quat::from_rotation_y(way.x.atan2(way.y));
-        tf.rotation = tf
-            .rotation
-            .slerp(face, 1.0 - (-time.delta_secs() * 8.0).exp());
+        tf.rotation.smooth_nudge(&face, 8.0, time.delta_secs());
     }
 }
 

@@ -5,8 +5,8 @@ use crate::session::Session;
 use crate::terrain::{BUILD, region_pos};
 use crate::units::ColumnView;
 use betar_rules::{
-    MAX_EXPOSURE, MAX_SUPPORT, MAX_TUNNELS, MONTHS, ORDERS, Order, Outcome, Phase, RegionId,
-    TARGET, find_chance, preview, reinforcements,
+    Holder, MAX_EXPOSURE, MAX_SUPPORT, MAX_TUNNELS, MONTHS, ORDERS, Order, Outcome, Phase,
+    RegionId, TARGET, find_chance, preview, reinforcements,
 };
 use bevy::prelude::*;
 use bevy_egui::{
@@ -23,6 +23,14 @@ const PAPER: Color32 = Color32::from_rgb(0xf4, 0xe8, 0xcd);
 const ROMAN: Color32 = Color32::from_rgb(0xa4, 0x22, 0x1a);
 const JUDEAN: Color32 = Color32::from_rgb(0x1f, 0x4a, 0x94);
 const EDGE: Color32 = Color32::from_rgb(0xb0, 0x92, 0x62);
+
+fn holder_look(holder: Holder) -> (&'static str, Color32) {
+    match holder {
+        Holder::Rebels => ("Free", JUDEAN),
+        Holder::Romans => ("Roman", ROMAN),
+        Holder::Nobody => ("No one's", FADED),
+    }
+}
 
 pub const ORDERS_LIST: [(Order, &str, KeyCode); 7] = [
     (Order::Hide, "Go to ground", KeyCode::Digit1),
@@ -222,15 +230,8 @@ fn labels(
             continue;
         };
         let reg = session.state.region(r).clone();
-        let (color, selected) = (
-            if reg.free { JUDEAN } else { ROMAN },
-            session.selected == Some(r),
-        );
-        let color = if !reg.free && reg.garrison == 0 {
-            FADED
-        } else {
-            color
-        };
+        let (_, color) = holder_look(reg.holder());
+        let selected = session.selected == Some(r);
         let area = egui::Area::new(egui::Id::new(("region", r.idx())))
             .order(egui::Order::Background)
             .pivot(Align2::CENTER_BOTTOM)
@@ -358,13 +359,7 @@ fn region_panel(mut contexts: EguiContexts, mut session: ResMut<Session>) {
                         ui.spacing_mut().item_spacing.y = 3.0;
                         let s = &session.state;
                         let reg = s.region(r);
-                        let (status, color) = if reg.free {
-                            ("Free", JUDEAN)
-                        } else if reg.garrison > 0 {
-                            ("Roman", ROMAN)
-                        } else {
-                            ("No one's", FADED)
-                        };
+                        let (status, color) = holder_look(reg.holder());
                         ui.vertical_centered(|ui| {
                             ui.label(bold(r.name(), 25.0));
                             let text = format!("{status}. {}", r.blurb());

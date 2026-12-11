@@ -1,7 +1,6 @@
 //! Wind and weather: the shader that moves things, and what drifts on the air.
 
 use crate::lowpoly::{Lp, hash};
-use crate::scene::Paint;
 use crate::terrain;
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
@@ -46,8 +45,28 @@ impl Kind {
 }
 
 #[derive(Clone, ShaderType)]
-pub struct AirUniform {
+struct AirUniform {
     clouds: [Vec4; CLOUDS.len()],
+    waves: [Vec4; WAVES.len()],
+    /// The center (xy) and radius (z) of the world.
+    world: Vec4,
+    /// Toward the sun.
+    sun: Vec4,
+    /// How fast clouds drift (x), how far before they start over (y), and from
+    /// where (z).
+    drift: Vec4,
+}
+
+impl AirUniform {
+    fn new() -> Self {
+        Self {
+            clouds: CLOUDS,
+            waves: WAVES,
+            world: terrain::CENTER.extend(terrain::RADIUS).extend(0.0),
+            sun: terrain::SUN.extend(0.0),
+            drift: DRIFT.extend(0.0),
+        }
+    }
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
@@ -107,7 +126,7 @@ pub fn material(kind: Kind, old_map: &OldMap, base: StandardMaterial) -> AirMate
     ExtendedMaterial {
         base,
         extension: Air {
-            data: AirUniform { clouds: CLOUDS },
+            data: AirUniform::new(),
             old_map: old_map.0.clone(),
             kind,
         },
@@ -137,14 +156,36 @@ const CLOUDS: [Vec4; 6] = [
     Vec4::new(150.0, 16.0, -22.0, 5.5),
 ];
 
+/// See [`AirUniform::drift`].
+const DRIFT: Vec3 = Vec3::new(0.9, 170.0, -90.0);
+
+/// The waves of the sea: how high (x), how tight along x and z (yz), how fast (w).
+const WAVES: [Vec4; 3] = [
+    Vec4::new(0.5, 0.9, 0.0, 1.1),
+    Vec4::new(0.3, 0.0, 1.1, -0.8),
+    Vec4::new(0.25, 0.9, 0.9, 1.7),
+];
+
+/// How the water heaves, as in `air.wesl`.
+pub fn swell(x: f32, z: f32, time: f32) -> f32 {
+    WAVES
+        .iter()
+        .map(|w| w.x * (w.y * x + w.z * z + w.w * time).sin())
+        .sum()
+}
+
 /// The same path as in `air.wesl`.
 fn cloud_at(c: Vec4, time: f32) -> Vec3 {
-    let x = ((c.x + time * 0.9) / 170.0).fract() * 170.0 - 90.0;
+    let x = ((c.x + time * DRIFT.x) / DRIFT.y).fract() * DRIFT.y + DRIFT.z;
     Vec3::new(x, c.y, c.z)
 }
 
+/// The one matte material for everything with vertex colors.
+#[derive(Resource)]
+pub struct Paint(pub Handle<AirMaterial>);
+
 /// Reads the old map. Must come before any material is made.
-pub fn load_old_map(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+fn load_old_map(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let image = Image::from_buffer(
         include_bytes!("../../assets/map/theatrum-historicum.jpg"),
         bevy::image::ImageType::Extension("jpg"),
@@ -157,12 +198,29 @@ pub fn load_old_map(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     commands.insert_resource(OldMap(images.add(image)));
 }
 
+fn make_paint(
+    mut commands: Commands,
+    mut materials: ResMut<Assets<AirMaterial>>,
+    old_map: Res<OldMap>,
+) {
+    commands.insert_resource(Paint(materials.add(material(
+        Kind::Paint,
+        &old_map,
+        StandardMaterial {
+            perceptual_roughness: 0.95,
+            reflectance: 0.15,
+            ..default()
+        },
+    ))));
+}
+
 pub struct AirPlugin;
 
 impl Plugin for AirPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "shaders/air.wesl");
         app.add_plugins(MaterialPlugin::<AirMaterial>::default())
+            .add_systems(PreStartup, (load_old_map, make_paint).chain())
             .add_systems(Startup, setup)
             .add_systems(Update, (drift, fly, smoke));
     }
@@ -213,6 +271,10 @@ fn setup(
         ));
     }
 
+    let level = |y: f32| {
+        Transform::from_xyz(terrain::CENTER.x, y, terrain::CENTER.y)
+            .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
+    };
     // Beyond the edge: an old map under a sandstorm.
     let paper = materials.add(material(
         Kind::OldMap,
@@ -223,19 +285,19 @@ fn setup(
         },
     ));
     commands.spawn((
-        Mesh3d(meshes.add(sheet(900.0))),
+        Mesh3d(meshes.add(surroundings(900.0))),
         MeshMaterial3d(paper),
         NotShadowCaster,
-        Transform::from_xyz(0.0, 0.0, 0.0),
+        level(0.0),
     ));
     let storm = materials.add(haze(Kind::Storm, &old_map, 40.0));
-    let storm_mesh = meshes.add(sheet(700.0));
+    let storm_mesh = meshes.add(surroundings(700.0));
     for y in [0.5, 3.0, 6.0, 10.0] {
         commands.spawn((
             Mesh3d(storm_mesh.clone()),
             MeshMaterial3d(storm.clone()),
             NotShadowCaster,
-            Transform::from_xyz(0.0, y, 0.0),
+            level(y),
         ));
     }
 
@@ -285,7 +347,6 @@ fn setup(
 /// A heap of soft lobes with a flat belly.
 fn cloud_mesh(seed: u32, size: f32) -> Mesh {
     let mut l = Lp::default();
-    l.grain = 0.0;
     l.most_detail = 4;
     for i in 0..9 {
         let h = |k: u32| hash(seed * 97 + i * 11 + k) - 0.5;
@@ -302,19 +363,12 @@ fn cloud_mesh(seed: u32, size: f32) -> Mesh {
     l.build()
 }
 
-/// A wide level sheet.
-fn sheet(half: f32) -> Mesh {
-    let corners = [(-half, -half), (-half, half), (half, half), (half, -half)];
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::RENDER_WORLD,
-    )
-    .with_inserted_attribute(
-        Mesh::ATTRIBUTE_POSITION,
-        corners.map(|(x, z)| [x, 0.0, z]).to_vec(),
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4])
-    .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]))
+/// All around the world, but not under it, where nothing of it would be seen.
+fn surroundings(reach: f32) -> Mesh {
+    Annulus::new(terrain::RADIUS, reach)
+        .mesh()
+        .resolution(128)
+        .build()
 }
 
 /// Strips along the coast whose uv.x is the distance offshore.

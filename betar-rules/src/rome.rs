@@ -15,31 +15,24 @@ pub fn target(s: &GameState, from: RegionId) -> Option<RegionId> {
 
 /// The next Roman effect of this phase.
 pub fn next_effect(s: &GameState, dice: &mut Dice) -> Effect {
-    let Some(c) = s
-        .columns
-        .iter()
-        .find(|c| !c.done && !(c.moved && !can_charge(s, c)))
-    else {
+    let ready = |c: &&Column| !c.done && (!c.moved || s.region(c.at).in_plain_sight());
+    let Some(c) = s.columns.iter().find(ready) else {
         return Effect::EndRomanPhase;
     };
     let column = c.id;
+    let sweep = |dice: &mut Dice| Effect::Sweep {
+        column,
+        rolls: dice.rolls(),
+    };
     if c.moved {
-        return Effect::Sweep {
-            column,
-            rolls: dice.rolls(),
-        };
+        return sweep(dice);
     }
     // A battered column rests behind walls first.
     if c.strength < 4 && s.region(c.at).garrison > 3 {
         return Effect::RestColumn { column };
     }
     let to = match target(s, c.at) {
-        Some(t) if t == c.at => {
-            return Effect::Sweep {
-                column,
-                rolls: dice.rolls(),
-            };
-        }
+        Some(t) if t == c.at => return sweep(dice),
         Some(t) => c.at.neighbors().min_by_key(|n| n.distance(t)),
         None => {
             let options: Vec<_> = c.at.neighbors().collect();
@@ -51,9 +44,4 @@ pub fn next_effect(s: &GameState, dice: &mut Dice) -> Effect {
         column,
         to: to.expect("every region has a road"),
     }
-}
-
-/// Whether a column that has just marched may attack at once.
-fn can_charge(s: &GameState, c: &Column) -> bool {
-    s.region(c.at).exposure >= 4
 }

@@ -302,8 +302,32 @@ fn caesarea(l: &mut Lp) {
     }
 }
 
+/// Walls around a town, with a tower at each corner and one side broken by a gate.
+fn ring_wall(
+    l: &mut Lp,
+    ring: &[Vec3],
+    gate_side: usize,
+    gate_yaw: f32,
+    h: f32,
+    (tower_w, tower_h): (f32, f32),
+) {
+    for (i, &a) in ring.iter().enumerate() {
+        let b = ring[(i + 1) % ring.len()];
+        if i == gate_side {
+            let m = (a + b) / 2.;
+            let dir = (b - a).normalize();
+            wall(l, a, m - dir * 0.4, h, WALL);
+            wall(l, m + dir * 0.4, b, h, WALL);
+            gate(l, m, gate_yaw);
+        } else {
+            wall(l, a, b, h, WALL);
+        }
+        tower(l, a, tower_w, tower_h, WALL);
+    }
+}
+
 fn jerusalem(l: &mut Lp) {
-    let ring: Vec<Vec3> = [
+    let ring = [
         (-2.0, -1.1),
         (-0.9, -1.9),
         (0.9, -2.0),
@@ -314,21 +338,8 @@ fn jerusalem(l: &mut Lp) {
         (-1.8, 1.4),
         (-2.2, 0.2),
     ]
-    .map(|(x, z)| v(x, 0., z))
-    .to_vec();
-    for i in 0..ring.len() {
-        let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-        if i == 6 {
-            let m = (a + b) / 2.;
-            let dir = (b - a).normalize();
-            wall(l, a, m - dir * 0.4, 0.5, WALL);
-            wall(l, m + dir * 0.4, b, 0.5, WALL);
-            gate(l, m, 0.35);
-        } else {
-            wall(l, a, b, 0.5, WALL);
-        }
-        tower(l, a, 0.36, 0.85, WALL);
-    }
+    .map(|(x, z)| v(x, 0., z));
+    ring_wall(l, &ring, 6, 0.35, 0.5, (0.36, 0.85));
     // The ruined platform of the Temple.
     l.at(put(1.1, -0.6, 0.08), |l| {
         l.cuboid(v(0., -0.2, 0.), v(1.5, 0.62, 1.7), LIMESTONE);
@@ -424,19 +435,14 @@ fn betar(l: &mut Lp) {
             let a = TAU * i as f32 / 8.0 + 0.39;
             v(a.cos() * 1.32, 0., a.sin() * 1.32)
         };
-        for i in 0..8 {
-            let (a, b) = (p(i), p(i + 1));
-            if i == 1 {
-                let m = (a + b) / 2.;
-                let d = (b - a).normalize();
-                wall(l, a, m - d * 0.4, 0.45, WALL);
-                wall(l, m + d * 0.4, b, 0.45, WALL);
-                gate(l, m, 0.0);
-            } else {
-                wall(l, a, b, 0.45, WALL);
-            }
-            tower(l, a, 0.32, 0.75, WALL);
-        }
+        ring_wall(
+            l,
+            &std::array::from_fn::<_, 8, _>(p),
+            1,
+            0.0,
+            0.45,
+            (0.32, 0.75),
+        );
         // The keep.
         l.cuboid(v(-0.1, 0., -0.45), v(0.8, 0.75, 0.55), LIMESTONE);
         tower(l, v(-0.5, 0., -0.5), 0.36, 1.35, LIMESTONE);

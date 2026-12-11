@@ -1,6 +1,6 @@
 //! Land, sea, buildings, ships and light.
 
-use crate::air::{self, AirMaterial, Kind};
+use crate::air::{self, AirMaterial, Kind, Paint};
 use crate::lowpoly::Lp;
 use crate::{buildings, terrain};
 use betar_rules::RegionId;
@@ -24,15 +24,10 @@ impl Plugin for ScenePlugin {
                 brightness: 550.0,
                 ..default()
             })
-            .add_systems(PreStartup, (air::load_old_map, make_paint).chain())
             .add_systems(Startup, setup)
             .add_systems(Update, bob);
     }
 }
-
-/// The one matte material for everything with vertex colors.
-#[derive(Resource)]
-pub struct Paint(pub Handle<AirMaterial>);
 
 #[derive(Component)]
 struct Ship {
@@ -41,22 +36,6 @@ struct Ship {
     speed: f32,
     /// How far from the coast it sails.
     off: f32,
-}
-
-fn make_paint(
-    mut commands: Commands,
-    mut materials: ResMut<Assets<AirMaterial>>,
-    old_map: Res<air::OldMap>,
-) {
-    commands.insert_resource(Paint(materials.add(air::material(
-        Kind::Paint,
-        &old_map,
-        StandardMaterial {
-            perceptual_roughness: 0.95,
-            reflectance: 0.15,
-            ..default()
-        },
-    ))));
 }
 
 fn setup(
@@ -135,24 +114,22 @@ fn setup(
         MeshMaterial3d(water.clone()),
         bevy::light::NotShadowCaster,
     ));
-    let med = sea((-104.0, 0.0), (-122.0, 46.0), 1.2, 0.09, |x, z| {
-        let t = (-terrain::inland(x, z) / 13.0).clamp(0.0, 1.0);
-        let l = Color::srgb(0.20 - 0.14 * t, 0.72 - 0.34 * t, 0.76 - 0.14 * t).to_linear();
-        [l.red, l.green, l.blue, 0.62 + 0.38 * t]
+    let med = sea((-104.0, 0.0), (-122.0, 46.0), 1.2, SWELL, |x, z| {
+        let offshore = -terrain::inland(x, z);
+        let t = (offshore / 13.0).clamp(0.0, 1.0);
+        let color = Color::srgba(
+            0.20 - 0.14 * t,
+            0.72 - 0.34 * t,
+            0.76 - 0.14 * t,
+            0.62 + 0.38 * t,
+        );
+        (color, offshore)
     });
-    let inland = |_: f32, _: f32| {
-        let l = Color::srgb(0.22, 0.60, 0.68).to_linear();
-        [l.red, l.green, l.blue, 0.8]
-    };
-    let salt = sea((22.0, 50.0), (-18.0, 52.0), 1.5, 0.02, inland);
+    let calm = |_: f32, _: f32| (Color::srgba(0.22, 0.60, 0.68, 0.8), CALM);
+    let salt = sea((22.0, 50.0), (-18.0, 52.0), 1.5, 0.02, calm);
     let g = terrain::galilee_pos();
-    let lake = sea(
-        (g.x - 7.5, g.x + 7.5),
-        (g.y - 11.0, g.y + 11.0),
-        1.5,
-        0.02,
-        inland,
-    );
+    let (xs, zs) = ((g.x - 7.5, g.x + 7.5), (g.y - 11.0, g.y + 11.0));
+    let lake = sea(xs, zs, 1.5, 0.02, calm);
     let waters = [
         (med, 0.0),
         (salt, terrain::DEAD_SEA_LEVEL),
@@ -201,31 +178,32 @@ fn setup(
     }
 }
 
+/// How high the sea swells.
+const SWELL: f32 = 0.09;
+/// What lakes have for a distance offshore: too far for any breakers.
+const CALM: f32 = 999.0;
+
 /// A sheet of water for the shader to wave. Its uv holds how far offshore each
-/// point lies, for the breakers, and how high the swell runs.
+/// point lies, for the breakers, and how high the swell runs. `look` gives the
+/// color and the distance offshore.
 fn sea(
     (x0, x1): (f32, f32),
     (z0, z1): (f32, f32),
     step: f32,
     swell: f32,
-    color: impl Fn(f32, f32) -> [f32; 4],
+    look: impl Fn(f32, f32) -> (Color, f32),
 ) -> Mesh {
     let (nx, nz) = (((x1 - x0) / step) as u32, ((z1 - z0) / step) as u32);
     let mut flat = vec![];
     let mut colors = vec![];
-    // Lakes have no breakers.
     let mut uvs = vec![];
     for i in 0..=nx {
         for j in 0..=nz {
             let (x, z) = (x0 + i as f32 * step, z0 + j as f32 * step);
             flat.push(Vec3::new(x, 0.0, z));
-            colors.push(color(x, z));
-            let d = if x < 0.0 || z < -90.0 {
-                -terrain::inland(x, z)
-            } else {
-                999.0
-            };
-            uvs.push([d, swell]);
+            let (color, offshore) = look(x, z);
+            colors.push(color.to_linear().to_f32_array());
+            uvs.push([offshore, swell]);
         }
     }
     let mut idx = vec![];
@@ -252,13 +230,6 @@ fn sea(
     .with_inserted_indices(Indices::U32(idx))
 }
 
-/// How the water heaves, as in `air.wesl`.
-fn swell(x: f32, z: f32, t: f32) -> f32 {
-    0.5 * (x * 0.9 + t * 1.1).sin()
-        + 0.3 * (z * 1.1 - t * 0.8).sin()
-        + 0.25 * ((x + z) * 0.9 + t * 1.7).sin()
-}
-
 fn bob(time: Res<Time>, mut ships: Query<(&Ship, &mut Transform)>) {
     let t = time.elapsed_secs_wrapped();
     for (ship, mut tf) in &mut ships {
@@ -282,7 +253,7 @@ fn bob(time: Res<Time>, mut ships: Query<(&Ship, &mut Transform)>) {
             yaw = (-step).atan2((x(z + step) - x(z)) * 1.0);
         }
         let p = tf.translation;
-        tf.translation.y = 0.09 * swell(p.x, p.z, t);
+        tf.translation.y = SWELL * air::swell(p.x, p.z, t);
         tf.rotation = Quat::from_rotation_y(yaw)
             * Quat::from_rotation_x(0.06 * (t * 1.1 + p.x).sin())
             * Quat::from_rotation_z(0.04 * (t * 0.9 + p.z).sin());

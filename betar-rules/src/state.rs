@@ -28,6 +28,29 @@ impl Region {
     pub fn hidden(&self) -> bool {
         self.exposure <= 1
     }
+
+    /// So exposed that even a column fresh from the road can attack at once.
+    pub fn in_plain_sight(&self) -> bool {
+        self.exposure >= 4
+    }
+
+    pub fn holder(&self) -> Holder {
+        if self.free {
+            Holder::Rebels
+        } else if self.garrison > 0 {
+            Holder::Romans
+        } else {
+            Holder::Nobody
+        }
+    }
+}
+
+/// Who holds a region.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Holder {
+    Rebels,
+    Romans,
+    Nobody,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -162,7 +185,7 @@ impl GameState {
     pub fn ambush_target(&self, r: RegionId) -> Option<&Column> {
         self.columns
             .iter()
-            .filter(|c| c.at.distance(r) <= 1)
+            .filter(|c| c.at == r || c.at.borders(r))
             .max_by_key(|c| (c.strength, std::cmp::Reverse(c.id.0)))
     }
 

@@ -81,6 +81,15 @@ impl RegionId {
         })
     }
 
+    pub fn borders(self, other: RegionId) -> bool {
+        self.neighbors().any(|n| n == other)
+    }
+
+    /// Grain that can be seized here at once.
+    pub fn requisition(self) -> i32 {
+        self.fertility() + 2
+    }
+
     /// Road steps to another region.
     pub fn distance(self, to: RegionId) -> i32 {
         let mut reached = vec![self];

@@ -23,7 +23,7 @@ impl Plugin for CameraPlugin {
 }
 
 /// How far from the center of the world the camera may look.
-const REACH: f32 = 88.0;
+const REACH: f32 = terrain::RADIUS - 12.0;
 
 #[derive(Component)]
 pub struct View {
@@ -31,6 +31,7 @@ pub struct View {
     pub dist: f32,
     pub yaw: f32,
     pub pitch: f32,
+    /// The same four, gliding after them.
     shown: Option<(Vec2, f32, f32, f32)>,
 }
 
@@ -47,10 +48,6 @@ fn spawn(mut commands: Commands) {
         DistanceFog {
             // Tone mapping darkens fog but not the sky behind it.
             color: (HAZE.to_linear() * 2.3).with_alpha(1.0).into(),
-            falloff: FogFalloff::Linear {
-                start: 42.0,
-                end: 78.0,
-            },
             ..default()
         },
     ));
@@ -110,14 +107,8 @@ fn steer(
 
     // Glide toward where the player asked to look.
     let goal = (view.focus, view.dist, view.yaw, view.pitch);
-    let s = view.shown.unwrap_or(goal);
-    let k = 1.0 - (-dt * 10.0).exp();
-    let s = (
-        s.0.lerp(goal.0, k),
-        s.1 + (goal.1 - s.1) * k,
-        s.2 + (goal.2 - s.2) * k,
-        s.3 + (goal.3 - s.3) * k,
-    );
+    let mut s = view.shown.unwrap_or(goal);
+    s.smooth_nudge(&goal, 10.0, dt);
     view.shown = Some(s);
     // Haze hides the edge of the world without dimming what is in view.
     fog.falloff = FogFalloff::Linear {

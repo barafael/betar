@@ -19,6 +19,18 @@ pub enum Order {
     March { to: RegionId, count: i32 },
 }
 
+impl Order {
+    /// How much it exposes the rebels who carry it out.
+    fn exposure(self) -> i32 {
+        match self {
+            Order::Recruit => 1,
+            Order::Ambush | Order::Proclaim => 2,
+            Order::Storm => 3,
+            _ => 0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Effect {
     /// A rebel order. The rolls decide Roman and rebel losses, if it is an attack.
@@ -84,6 +96,7 @@ pub enum RuleError {
 pub fn preview(s: &GameState, r: RegionId, order: Order) -> Result<String, RuleError> {
     check(s, r, order)?;
     let reg = s.region(r);
+    let exposed = order.exposure();
     let range = |(a, b): (i32, i32)| {
         if a == b {
             format!("{a}")
@@ -99,14 +112,14 @@ pub fn preview(s: &GameState, r: RegionId, order: Order) -> Result<String, RuleE
         Order::Dig => "+1 tunnels: harder to find, better cover".into(),
         Order::Recruit => {
             let n = s.recruits(r);
-            format!("+{n} fighters, -{n} weapons, +1 exposure")
+            format!("+{n} fighters, -{n} weapons, +{exposed} exposure")
         }
-        Order::Requisition => format!("+{} grain, -1 support", r.fertility() + 2),
+        Order::Requisition => format!("+{} grain, -1 support", r.requisition()),
         Order::Ambush => {
             let c = s.ambush_target(r).expect("checked");
             let o = s.odds(r, c.strength, false);
             format!(
-                "Column of {} at {}: kill {}, lose {}. +2 exposure",
+                "Column of {} at {}: kill {}, lose {}. +{exposed} exposure",
                 c.strength,
                 c.at.name(),
                 range(o.romans),
@@ -116,13 +129,13 @@ pub fn preview(s: &GameState, r: RegionId, order: Order) -> Result<String, RuleE
         Order::Storm => {
             let o = s.odds(r, reg.garrison, true);
             format!(
-                "Garrison of {}: kill {}, lose {}. +3 exposure",
+                "Garrison of {}: kill {}, lose {}. +{exposed} exposure",
                 reg.garrison,
                 range(o.romans),
                 range(o.rebels)
             )
         }
-        Order::Proclaim => "+3 legitimacy, +1 support, +2 exposure, -1 grain".into(),
+        Order::Proclaim => format!("+3 legitimacy, +1 support, +{exposed} exposure, -1 grain"),
         Order::March { count, .. } => format!("{count} of {} fighters leave", reg.fighters),
     })
 }
@@ -161,7 +174,7 @@ fn check(s: &GameState, r: RegionId, order: Order) -> Result<(), RuleError> {
         }
         Order::Proclaim => ok(reg.free, NotFree),
         Order::March { to, count } => {
-            ok(r.neighbors().any(|n| n == to), TooFar)?;
+            ok(r.borders(to), TooFar)?;
             ok((1..=reg.fighters).contains(&count), NotEnoughFighters)
         }
     }
@@ -191,7 +204,7 @@ pub fn apply_effect(s: &mut GameState, effect: &Effect) -> Result<(), RuleError>
             if c.moved {
                 return Err(RuleError::AlreadyActed);
             }
-            if !c.at.neighbors().any(|n| n == to) {
+            if !c.at.borders(to) {
                 return Err(RuleError::TooFar);
             }
             c.at = to;
@@ -212,7 +225,7 @@ pub fn apply_effect(s: &mut GameState, effect: &Effect) -> Result<(), RuleError>
             let i = ready_column(s, column)?;
             // After a march, only rebels in plain sight can be attacked.
             let c = &s.columns[i];
-            if c.moved && s.region(c.at).exposure < 4 {
+            if c.moved && !s.region(c.at).in_plain_sight() {
                 return Err(RuleError::AlreadyActed);
             }
             s.columns[i].done = true;
@@ -249,6 +262,20 @@ fn battle(s: &mut GameState, r: RegionId, romans: i32, rebels: i32) {
     s.rebel_losses += rebels;
 }
 
+/// A rebel attack out of `r` on Romans at `at`. Returns Roman and rebel losses.
+fn attack(
+    s: &mut GameState,
+    r: RegionId,
+    at: RegionId,
+    odds: Odds,
+    rolls: [Roll; 2],
+) -> (i32, i32) {
+    let (romans, rebels) = (rolls[0].within(odds.romans), rolls[1].within(odds.rebels));
+    battle(s, r, romans, rebels);
+    s.clashes.push(at);
+    (romans, rebels)
+}
+
 fn lower_banner(s: &mut GameState, r: RegionId) {
     s.region_mut(r).free = false;
     s.legitimacy = (s.legitimacy - 2).max(0);
@@ -274,39 +301,32 @@ fn rebel_order(s: &mut GameState, r: RegionId, order: Order, rolls: [Roll; 2]) {
             let n = s.recruits(r);
             s.region_mut(r).fighters += n;
             s.arms -= n;
-            expose(s, r, 1);
+            expose(s, r, order.exposure());
             s.say(format!("{name}: {n} bands take up arms."));
         }
         Order::Requisition => {
-            s.grain += r.fertility() + 2;
+            s.grain += r.requisition();
             s.region_mut(r).support -= 1;
             s.say(format!("{name}: grain is seized. The villagers grumble."));
         }
         Order::Ambush => {
             let c = s.ambush_target(r).expect("checked").clone();
             let odds = s.odds(r, c.strength, false);
-            let (romans, rebels) = (rolls[0].within(odds.romans), rolls[1].within(odds.rebels));
-            battle(s, r, romans, rebels);
-            s.clashes.push(c.at);
-            expose(s, r, 2);
+            let (romans, rebels) = attack(s, r, c.at, odds, rolls);
+            expose(s, r, order.exposure());
             s.say(format!(
                 "Ambush near {}: {romans} Roman and {rebels} rebel bands lost.",
                 c.at.name()
             ));
-            for x in &mut s.columns {
-                if x.id == c.id {
-                    x.strength -= romans;
-                }
-            }
+            let hit = s.columns.iter_mut().find(|x| x.id == c.id);
+            hit.expect("still there").strength -= romans;
             remove_dead_columns(s);
         }
         Order::Storm => {
             let odds = s.odds(r, s.region(r).garrison, true);
-            let (romans, rebels) = (rolls[0].within(odds.romans), rolls[1].within(odds.rebels));
+            let (romans, rebels) = attack(s, r, r, odds, rolls);
             s.region_mut(r).garrison -= romans;
-            battle(s, r, romans, rebels);
-            s.clashes.push(r);
-            expose(s, r, 3);
+            expose(s, r, order.exposure());
             s.say(format!(
                 "Assault on {name}: {romans} Roman and {rebels} rebel bands lost."
             ));
@@ -321,7 +341,7 @@ fn rebel_order(s: &mut GameState, r: RegionId, order: Order, rolls: [Roll; 2]) {
             s.grain = (s.grain - 1).max(0);
             let reg = s.region_mut(r);
             reg.support = (reg.support + 1).min(MAX_SUPPORT);
-            expose(s, r, 2);
+            expose(s, r, order.exposure());
             s.say(format!(
                 "{name}: coins are struck, 'For the Freedom of Jerusalem'."
             ));

@@ -8,8 +8,6 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use std::sync::OnceLock;
 
 const STEP: f32 = 0.4;
-const X: (f32, f32) = (-100.0, 104.0);
-const Z: (f32, f32) = (-120.0, 84.0);
 /// How large buildings stand on the map.
 pub const BUILD: f32 = 0.8;
 pub const DEAD_SEA_LEVEL: f32 = -0.6;
@@ -77,6 +75,10 @@ pub fn galilee_pos() -> Vec2 {
 
 /// Below 1 inside the Sea of Galilee.
 fn galilee(x: f32, z: f32) -> f32 {
+    // Its shores reach no further south.
+    if z > -50.0 {
+        return f32::MAX;
+    }
     let c = galilee_pos();
     let wobble = 0.5 * (noise(x * 0.25, z * 0.25 + 40.0) - 0.5);
     (((x - c.x) / 5.0).powi(2) + ((z - c.y) / 7.5).powi(2)).sqrt() + wobble
@@ -155,17 +157,22 @@ pub fn villages() -> [Vec2; 16] {
     ]
 }
 
-/// The world is a disk, as in `air.wesl`.
+/// The world is a disk.
 pub const CENTER: Vec2 = Vec2::new(2.0, -18.0);
-const RADIUS: f32 = 100.0;
+pub const RADIUS: f32 = 100.0;
 
-/// Distance inside the edge of the world, below 0 beyond it. The sandstorm in
-/// `air.wesl` has covered everything by the time this reaches 0.
+/// The square that holds it.
+const HALF: f32 = RADIUS + 2.0;
+const X: (f32, f32) = (CENTER.x - HALF, CENTER.x + HALF);
+const Z: (f32, f32) = (CENTER.y - HALF, CENTER.y + HALF);
+
+/// Distance inside the edge of the world, below 0 beyond it. By the time this
+/// reaches 0, the land has wholly turned into the old map; see `air.wesl`.
 pub fn inside(x: f32, z: f32) -> f32 {
     RADIUS - Vec2::new(x, z).distance(CENTER)
 }
 
-/// The land levels out under the sandstorm, so that no slope shows its edge.
+/// The land levels out toward its edge, so that it lies flush with the old map.
 fn raw_height(x: f32, z: f32) -> f32 {
     let h = open_height(x, z);
     h.min(0.1) + (h - h.min(0.1)) * smooth(2.0, 26.0, inside(x, z))
@@ -194,12 +201,10 @@ fn open_height(x: f32, z: f32) -> f32 {
         let k = 1.0 - smooth(2.2, 4.6, c.xz().distance(Vec2::new(x, z)));
         h += (c.y - h) * k;
     }
-    if z < JORDAN_SOURCE + 20.0 {
-        // Banks high enough to hold the Sea of Galilee.
-        let g = galilee(x, z);
-        h += (h.max(0.4) - h) * (1.0 - smooth(1.8, 3.0, g));
-        h += (-0.7 - h) * (1.0 - smooth(0.8, 1.2, g));
-    }
+    // Banks high enough to hold the Sea of Galilee.
+    let g = galilee(x, z);
+    h += (h.max(0.4) - h) * (1.0 - smooth(1.8, 3.0, g));
+    h += (-0.7 - h) * (1.0 - smooth(0.8, 1.2, g));
     let off = near_jordan(x, z);
     if off < 4.0 {
         let bed = jordan_level(z) + 0.12 - 0.5 * (1.0 - smooth(0.3, 1.0, off));
@@ -213,13 +218,17 @@ fn open_height(x: f32, z: f32) -> f32 {
 
 /// Height of the ground, exactly as drawn.
 pub fn height(x: f32, z: f32) -> f32 {
-    let (gx, gz) = ((x / STEP).floor() * STEP, (z / STEP).floor() * STEP);
-    let (u, v) = ((x - gx) / STEP, (z - gz) / STEP);
-    let h = |i: f32, j: f32| raw_height(gx + i * STEP, gz + j * STEP);
+    let (gx, gz) = ((x - X.0) / STEP, (z - Z.0) / STEP);
+    let grid = 0.0..(NX - 1) as f32;
+    if !grid.contains(&gx) || !grid.contains(&gz) {
+        return raw_height(x, z);
+    }
+    let (i, j, u, v) = (gx as usize, gz as usize, gx.fract(), gz.fract());
+    let h = |di: usize, dj: usize| relief().heights[(i + di) * NZ + j + dj];
     if u + v <= 1.0 {
-        h(0., 0.) * (1.0 - u - v) + h(1., 0.) * u + h(0., 1.) * v
+        h(0, 0) * (1.0 - u - v) + h(1, 0) * u + h(0, 1) * v
     } else {
-        h(1., 1.) * (u + v - 1.0) + h(0., 1.) * (1.0 - u) + h(1., 0.) * (1.0 - v)
+        h(1, 1) * (u + v - 1.0) + h(0, 1) * (1.0 - u) + h(1, 0) * (1.0 - v)
     }
 }
 
@@ -240,11 +249,7 @@ pub fn lushness(x: f32, z: f32) -> f32 {
     let bank = 2.0 + 4.0 * noise(z * 0.15, 21.0);
     let jordan = (1.0 - near_jordan(x, z) / bank).max(0.0)
         * (1.0 - smooth(-10.0, -3.0, z + 8.0 * (patch - 0.5)));
-    let lake = if z < -55.0 {
-        1.0 - smooth(1.1, 2.4, galilee(x, z))
-    } else {
-        0.0
-    };
+    let lake = 1.0 - smooth(1.1, 2.4, galilee(x, z));
     let ragged = 0.65 + 0.8 * noise(x * 0.5 + 90.0, z * 0.5);
     let near = |c: Vec2, rad: f32| {
         let rad = rad * ragged;
@@ -347,16 +352,34 @@ where
         + (at(i, j + 1) * (1.0 - u) + at(i + 1, j + 1) * u) * v
 }
 
+/// `f` of every point of the grid, shared among all processors. Uses threads of
+/// its own: a task pool might run something that itself waits for the relief.
+fn everywhere<T: Send>(f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let share = (NX * NZ).div_ceil(threads);
+    let f = &f;
+    std::thread::scope(|s| {
+        let parts: Vec<_> = (0..threads)
+            .map(|t| {
+                let cells = t * share..((t + 1) * share).min(NX * NZ);
+                s.spawn(move || cells.map(f).collect::<Vec<_>>())
+            })
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|p| p.join().expect("no panic"))
+            .collect()
+    })
+}
+
 fn relief() -> &'static Relief {
     static RELIEF: OnceLock<Relief> = OnceLock::new();
     RELIEF.get_or_init(|| {
         let spot = |c: usize| (X.0 + (c / NZ) as f32 * STEP, Z.0 + (c % NZ) as f32 * STEP);
-        let heights: Vec<f32> = (0..NX * NZ)
-            .map(|c| {
-                let (x, z) = spot(c);
-                raw_height(x, z)
-            })
-            .collect();
+        let heights = everywhere(|c| {
+            let (x, z) = spot(c);
+            raw_height(x, z)
+        });
         let rounded = blur(&blur(&heights));
         let h = |i: usize, j: usize| rounded[i.min(NX - 1) * NZ + j.min(NZ - 1)];
         let normals = (0..NX * NZ)
@@ -372,18 +395,16 @@ fn relief() -> &'static Relief {
         // How far the sun stands above the horizon of hills, at each point.
         let flat = SUN.xz().normalize();
         let climb = SUN.y / SUN.xz().length();
-        let sun: Vec<f32> = (0..NX * NZ)
-            .map(|c| {
-                let (x, z) = spot(c);
-                let horizon = (2..40)
-                    .map(|k| {
-                        let d = 0.4 * k as f32;
-                        (between(&rounded, x + flat.x * d, z + flat.y * d) - rounded[c]) / d
-                    })
-                    .fold(f32::MIN, f32::max);
-                smooth(-0.35, 0.35, climb - horizon)
-            })
-            .collect();
+        let sun = everywhere(|c| {
+            let (x, z) = spot(c);
+            let horizon = (2..40)
+                .map(|k| {
+                    let d = 0.4 * k as f32;
+                    (between(&rounded, x + flat.x * d, z + flat.y * d) - rounded[c]) / d
+                })
+                .fold(f32::MIN, f32::max);
+            smooth(-0.35, 0.35, climb - horizon)
+        });
         Relief {
             heights,
             normals: blur(&blur(&blur(&normals))),
@@ -409,44 +430,48 @@ fn lit(color: Rgb, x: f32, z: f32) -> Rgb {
 pub fn meshes() -> Vec<Mesh> {
     const CELLS: usize = 60;
     let relief = relief();
-    let mut pieces = vec![];
-    for i0 in (0..NX - 1).step_by(CELLS) {
-        for j0 in (0..NZ - 1).step_by(CELLS) {
-            let (i1, j1) = ((i0 + CELLS).min(NX - 1), (j0 + CELLS).min(NZ - 1));
-            let at = |i: usize, j: usize| (X.0 + i as f32 * STEP, Z.0 + j as f32 * STEP);
-            let inside = |i: usize, j: usize| {
-                let (x, z) = at(i, j);
-                // Nor does the bed of the open sea show.
-                inside(x, z) >= -1.0 && inland(x, z) > -18.0
-            };
-            if !(i0..=i1).any(|i| (j0..=j1).any(|j| inside(i, j))) {
-                continue;
-            }
-            let mut lp = Lp::default();
-            for i in i0..=i1 {
-                for j in j0..=j1 {
-                    let (x, z) = at(i, j);
-                    let n = normal(x, z);
-                    let p = Vec3::new(x, relief.heights[i * NZ + j], z);
-                    lp.vert(p, n, lit(color(p, (1.0 - n.y) * 4.0), x, z));
-                }
-            }
-            let row = (j1 - j0 + 1) as u32;
-            for i in i0..i1 {
-                for j in j0..j1 {
-                    if !inside(i, j) {
-                        continue;
-                    }
-                    let a = (i - i0) as u32 * row + (j - j0) as u32;
-                    let b = a + row;
-                    lp.face(a, a + 1, b);
-                    lp.face(b, a + 1, b + 1);
-                }
-            }
-            pieces.push(lp.build());
+    let piece = &|i0: usize, j0: usize| {
+        let (i1, j1) = ((i0 + CELLS).min(NX - 1), (j0 + CELLS).min(NZ - 1));
+        let at = |i: usize, j: usize| (X.0 + i as f32 * STEP, Z.0 + j as f32 * STEP);
+        let inside = |i: usize, j: usize| {
+            let (x, z) = at(i, j);
+            // Nor does the bed of the open sea show.
+            inside(x, z) >= -1.0 && inland(x, z) > -18.0
+        };
+        if !(i0..=i1).any(|i| (j0..=j1).any(|j| inside(i, j))) {
+            return None;
         }
-    }
-    pieces
+        let mut lp = Lp::default();
+        for i in i0..=i1 {
+            for j in j0..=j1 {
+                let (x, z) = at(i, j);
+                let n = normal(x, z);
+                let p = Vec3::new(x, relief.heights[i * NZ + j], z);
+                lp.vert(p, n, lit(color(p, (1.0 - n.y) * 4.0), x, z));
+            }
+        }
+        let row = (j1 - j0 + 1) as u32;
+        for i in i0..i1 {
+            for j in j0..j1 {
+                if !inside(i, j) {
+                    continue;
+                }
+                let a = (i - i0) as u32 * row + (j - j0) as u32;
+                let b = a + row;
+                lp.face(a, a + 1, b);
+                lp.face(b, a + 1, b + 1);
+            }
+        }
+        Some(lp.build())
+    };
+    let pieces = ComputeTaskPool::get_or_init(Default::default).scope(|s| {
+        for i0 in (0..NX - 1).step_by(CELLS) {
+            for j0 in (0..NZ - 1).step_by(CELLS) {
+                s.spawn(async move { piece(i0, j0) });
+            }
+        }
+    });
+    pieces.into_iter().flatten().collect()
 }
 
 /// Points along a road, gently winding.
@@ -471,15 +496,15 @@ pub fn roads_mesh() -> Mesh {
     for (a, b) in ROADS {
         let mut last: Option<Vec<u32>> = None;
         for w in road(a, b).windows(2) {
-            let clear = |r| region_pos(r).xz().distance(w[0]) > 2.0;
-            if !(clear(a) && clear(b)) {
+            let [a, b] = [a, b].map(|r| region_pos(r).xz().distance(w[0]));
+            let end = a.min(b);
+            if end <= 2.0 {
                 last = None;
                 continue;
             }
             let side = (w[1] - w[0]).perp().normalize();
             // Peter out toward either end.
-            let end = [a, b].map(|r| region_pos(r).xz().distance(w[0]));
-            let wide = smooth(1.9, 2.9, end[0].min(end[1]));
+            let wide = smooth(1.9, 2.9, end);
             let row: Vec<u32> = ACROSS
                 .iter()
                 .map(|&k| {
@@ -536,18 +561,21 @@ pub struct Scatter {
 /// All that grows or lies about, in tiles so that those out of sight cost nothing.
 pub fn scatter() -> Vec<Scatter> {
     const TILE: f32 = 12.0;
-    /// What stands where, and how it is built.
-    type Thing = (Transform, Box<dyn Fn(&mut Lp) + Send + Sync>);
+    /// What stands where, how it is built, and its seed.
+    type Thing = (Transform, fn(&mut Lp, u32), u32);
     let mut tiles: HashMap<(i32, i32), Vec<Thing>> = HashMap::default();
     let roads: Vec<_> = ROADS.iter().map(|&(a, b)| road(a, b)).collect();
     let villages = villages();
     for n in 0..115_000u32 {
         let r = |k: u32| hash(n * 8 + k);
         let (x, z) = (-75.0 + r(0) * 167.0, -108.0 + r(1) * 180.0);
-        let by_river = near_jordan(x, z) < 1.0 || (z < -60.0 && galilee(x, z) < 1.25);
-        let by_arches = (x - aqueduct(z)).abs() < 0.5 && (-47.0..-21.0).contains(&z);
+        if inside(x, z) < 12.0 {
+            continue;
+        }
+        let by_river = near_jordan(x, z) < 1.0 || galilee(x, z) < 1.25;
+        let by_arches = (-47.0..-21.0).contains(&z) && (x - aqueduct(z)).abs() < 0.5;
         let d = inland(x, z);
-        if inside(x, z) < 12.0 || d < 1.0 || dead_sea(x, z) < 1.14 || by_river || by_arches {
+        if d < 1.0 || dead_sea(x, z) < 1.14 || by_river || by_arches {
             continue;
         }
         let p2 = Vec2::new(x, z);
@@ -555,7 +583,6 @@ pub fn scatter() -> Vec<Scatter> {
             .iter()
             .any(|&c| region_pos(c).xz().distance(p2) < 3.0)
             || villages.iter().any(|v| v.distance(p2) < 1.5)
-            || on_road(p2, &roads)
         {
             continue;
         }
@@ -568,31 +595,34 @@ pub fn scatter() -> Vec<Scatter> {
         let tile = ((x / TILE).floor() as i32, (z / TILE).floor() as i32);
         // Groves and clearings.
         let grove = 0.2 + 1.2 * smooth(0.3, 0.65, noise(x * 0.3 + 70.0, z * 0.3));
-        let thing: Box<dyn Fn(&mut Lp) + Send + Sync> = if r(5) < g * 0.6 * grove {
+        let build: fn(&mut Lp, u32) = if r(5) < g * 0.6 * grove {
             if (x > 18.0 && (near_jordan(x, z) < 5.0 || z > -18.0)) || (d < 3.0 && kind < 0.5) {
-                Box::new(move |l| palm(l, n))
+                palm
             } else if kind < 0.3 {
-                Box::new(cypress)
+                |l, _| cypress(l)
             } else if kind < 0.75 {
-                Box::new(move |l| olive(l, n))
+                olive
             } else {
-                Box::new(move |l| bush(l, n))
+                bush
             }
         } else if r(5) > 0.975 - 0.05 * (1.0 - g) {
-            Box::new(move |l| rocks(l, n))
+            rocks
         } else if g < 0.4 && r(5) > 0.72 && kind < 0.35 {
-            Box::new(move |l| scrub(l, n))
+            scrub
         } else {
             continue;
         };
-        tiles.entry(tile).or_default().push((t, thing));
+        // Last, as it takes the longest.
+        if !on_road(p2, &roads) {
+            tiles.entry(tile).or_default().push((t, build, n));
+        }
     }
     let build = &|center: Vec3, things: &[Thing], coarse: bool| {
         let mut lp = Lp::default();
         lp.coarse = coarse;
         lp.at(Transform::from_translation(-center), |l| {
-            for (t, thing) in things {
-                l.at(*t, |l| thing(l));
+            for (t, build, seed) in things {
+                l.at(*t, |l| build(l, *seed));
             }
         });
         lp.build()
@@ -616,92 +646,84 @@ pub fn scatter() -> Vec<Scatter> {
 const BARK: Rgb = [0.45, 0.33, 0.22];
 
 pub fn cypress(l: &mut Lp) {
-    l.swaying(Vec3::Y * 0.25, cypress_still);
-}
-
-fn cypress_still(l: &mut Lp) {
-    l.frustum(Vec3::ZERO, 0.04, 0.03, 0.15, BARK);
-    l.lathe(
-        Vec3::ZERO,
-        &[
-            (0.02, 0.1),
-            (0.11, 0.18),
-            (0.15, 0.36),
-            (0.11, 0.66),
-            (0.05, 0.92),
-            (0.0, 1.06),
-        ],
-        [0.18, 0.40, 0.21],
-    );
+    l.swaying(Vec3::Y * 0.25, |l| {
+        l.frustum(Vec3::ZERO, 0.04, 0.03, 0.15, BARK);
+        l.lathe(
+            Vec3::ZERO,
+            &[
+                (0.02, 0.1),
+                (0.11, 0.18),
+                (0.15, 0.36),
+                (0.11, 0.66),
+                (0.05, 0.92),
+                (0.0, 1.06),
+            ],
+            [0.18, 0.40, 0.21],
+        );
+    });
 }
 
 pub fn olive(l: &mut Lp, seed: u32) {
-    l.swaying(Vec3::Y * 0.27, |l| olive_still(l, seed));
-}
-
-fn olive_still(l: &mut Lp, seed: u32) {
-    l.frustum(Vec3::ZERO, 0.06, 0.04, 0.25, BARK);
-    l.blob(
-        Vec3::new(0.0, 0.38, 0.0),
-        Vec3::new(0.25, 0.18, 0.25),
-        [0.46, 0.57, 0.32],
-        seed,
-    );
-    l.blob(
-        Vec3::new(0.13, 0.47, 0.06),
-        Vec3::splat(0.15),
-        [0.52, 0.63, 0.36],
-        seed + 1,
-    );
+    l.swaying(Vec3::Y * 0.27, |l| {
+        l.frustum(Vec3::ZERO, 0.06, 0.04, 0.25, BARK);
+        l.blob(
+            Vec3::new(0.0, 0.38, 0.0),
+            Vec3::new(0.25, 0.18, 0.25),
+            [0.46, 0.57, 0.32],
+            seed,
+        );
+        l.blob(
+            Vec3::new(0.13, 0.47, 0.06),
+            Vec3::splat(0.15),
+            [0.52, 0.63, 0.36],
+            seed + 1,
+        );
+    });
 }
 
 pub fn bush(l: &mut Lp, seed: u32) {
-    l.swaying(Vec3::Y * 0.5, |l| bush_still(l, seed));
-}
-
-fn bush_still(l: &mut Lp, seed: u32) {
-    l.blob(
-        Vec3::Y * 0.1,
-        Vec3::new(0.2, 0.15, 0.2),
-        [0.35, 0.58, 0.24],
-        seed,
-    );
+    l.swaying(Vec3::Y * 0.5, |l| {
+        l.blob(
+            Vec3::Y * 0.1,
+            Vec3::new(0.2, 0.15, 0.2),
+            [0.35, 0.58, 0.24],
+            seed,
+        );
+    });
 }
 
 pub fn palm(l: &mut Lp, seed: u32) {
-    l.swaying(Vec3::Y * 0.3, |l| palm_still(l, seed));
-}
-
-fn palm_still(l: &mut Lp, seed: u32) {
-    let lean = 0.06 + 0.08 * hash(seed);
-    let p = Vec3::new(lean * 2.8, 0.96, 0.0);
-    l.surface((10, 8), Vec3::Y * 0.4, [0.58, 0.43, 0.27], |u, t| {
-        let (sin, cos) = (u * std::f32::consts::TAU).sin_cos();
-        let r = 0.055 - 0.023 * t;
-        Vec3::new(
-            lean * 2.8 * t * (0.4 + 0.6 * t) + cos * r,
-            0.98 * t,
-            sin * r,
-        )
-    });
-    for i in 0..8 {
-        let a = i as f32 * 0.785 + hash(seed + 3);
-        let dir = Vec3::new(a.cos(), 0.0, a.sin());
-        let side = Vec3::new(-a.sin(), 0.0, a.cos());
-        let c = [0.30, 0.60 - 0.1 * (i % 2) as f32, 0.22];
-        l.cloth((5, 2), Vec3::Y * -50.0, c, |t, w| {
-            let w = 2.0 * w - 1.0;
-            let wide = 0.08 * (t.sqrt() * std::f32::consts::PI).sin().max(0.0);
-            let rise = 0.46 * t - 0.60 * t * t - 0.25 * w.abs() * wide;
-            p + dir * 0.5 * t + side * w * wide + Vec3::Y * rise
+    l.swaying(Vec3::Y * 0.3, |l| {
+        let lean = 0.06 + 0.08 * hash(seed);
+        let p = Vec3::new(lean * 2.8, 0.96, 0.0);
+        l.surface((10, 8), Vec3::Y * 0.4, [0.58, 0.43, 0.27], |u, t| {
+            let (sin, cos) = (u * std::f32::consts::TAU).sin_cos();
+            let r = 0.055 - 0.023 * t;
+            Vec3::new(
+                lean * 2.8 * t * (0.4 + 0.6 * t) + cos * r,
+                0.98 * t,
+                sin * r,
+            )
         });
-    }
-    l.blob(
-        p - Vec3::Y * 0.05,
-        Vec3::splat(0.06),
-        [0.70, 0.38, 0.12],
-        seed,
-    ); // dates
+        for i in 0..8 {
+            let a = i as f32 * 0.785 + hash(seed + 3);
+            let dir = Vec3::new(a.cos(), 0.0, a.sin());
+            let side = Vec3::new(-a.sin(), 0.0, a.cos());
+            let c = [0.30, 0.60 - 0.1 * (i % 2) as f32, 0.22];
+            l.cloth((5, 2), Vec3::Y * -50.0, c, |t, w| {
+                let w = 2.0 * w - 1.0;
+                let wide = 0.08 * (t.sqrt() * std::f32::consts::PI).sin().max(0.0);
+                let rise = 0.46 * t - 0.60 * t * t - 0.25 * w.abs() * wide;
+                p + dir * 0.5 * t + side * w * wide + Vec3::Y * rise
+            });
+        }
+        l.blob(
+            p - Vec3::Y * 0.05,
+            Vec3::splat(0.06),
+            [0.70, 0.38, 0.12],
+            seed,
+        ); // dates
+    });
 }
 
 pub fn rocks(l: &mut Lp, seed: u32) {

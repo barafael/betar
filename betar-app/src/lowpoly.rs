@@ -29,7 +29,7 @@ pub struct Lp {
     /// The last color asked for, and the same in linear space.
     tint: (Rgb, Rgb),
     /// How much the brightness varies from one solid to the next.
-    pub grain: f32,
+    grain: f32,
     /// Save triangles, for something seen only from afar.
     pub coarse: bool,
     /// The most that any blob may be subdivided.
