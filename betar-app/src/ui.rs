@@ -6,7 +6,7 @@ use crate::terrain::{BUILD, region_pos};
 use crate::units::ColumnView;
 use betar_rules::{
     Holder, MAX_EXPOSURE, MAX_NOISE, MAX_SUPPORT, MAX_TUNNELS, MINT_COST, MONTHS, ORDERS, Order,
-    Outcome, Phase, RegionId, STARVING, TARGET, Why, find_chance, preview, reinforcements, rome,
+    Outcome, Phase, RegionId, SEVERUS, STARVING, TARGET, Why, preview, reinforcements, rome,
 };
 use bevy::prelude::*;
 use bevy_egui::{
@@ -465,7 +465,7 @@ fn region_panel(mut contexts: EguiContexts, mut session: ResMut<Session>) {
                                 ui.label(RichText::new(text).size(14.0).color(color))
                                     .on_hover_text(format!(
                                         "Rome's dice for this month are known. The odds were {}%.",
-                                        find_chance(reg)
+                                        s.search_chance(r)
                                     ))
                             });
                         }
@@ -532,7 +532,17 @@ fn chronicle(mut contexts: EguiContexts, session: Res<Session>) {
                 ui.horizontal(|ui| {
                     ui.label(bold("Chronicle", 18.0));
                     let m = session.state.month;
-                    if let Some(next) = (m..=m + 3).find(|&k| reinforcements(k).is_some()) {
+                    if (SEVERUS.saturating_sub(4)..SEVERUS).contains(&m) {
+                        let d = SEVERUS - 1 - m;
+                        ui.label(
+                            RichText::new(match d {
+                                0 => "Severus takes command next month".to_string(),
+                                d => format!("Severus takes command in {} months", d + 1),
+                            })
+                            .size(14.0)
+                            .color(ROMAN),
+                        );
+                    } else if let Some(next) = (m..=m + 3).find(|&k| reinforcements(k).is_some()) {
                         let n = reinforcements(next).unwrap_or(0);
                         ui.label(
                             RichText::new(match next - m {
@@ -577,14 +587,14 @@ fn dialogs(mut contexts: EguiContexts, mut session: ResMut<Session>) {
         let (title, text) = match outcome {
             Outcome::Established => (
                 "Year One of the Redemption of Israel",
-                "Your coins pass from hand to hand and your courts sit in the open. Far off in \
-                 Britain, Julius Severus receives new orders. The worst is still to come, but for \
-                 now there is a Jewish state in Judea.",
+                "Your coins pass from hand to hand and your courts sit in the open. Severus holds \
+                 the coast and writes to Hadrian for more legions. The worst may still be to \
+                 come, but for now there is a Jewish state in Judea.",
             ),
             Outcome::Unfinished => (
-                "Severus has come",
-                "Rome's best general lands with legions from across the empire before your state \
-                 could take root. Valley by valley, he begins to starve the country out.",
+                "Betar is besieged",
+                "Severus never offered battle. Valley by valley he starved the country out, and \
+                 now his legions dig in around Betar.",
             ),
             Outcome::Crushed => (
                 "The revolt is broken",
@@ -611,12 +621,17 @@ fn dialogs(mut contexts: EguiContexts, mut session: ResMut<Session>) {
         let mut close = false;
         dialog(ctx, &mut |ui| {
             ui.label(bold("Judea, 132 CE", 30.0));
+            ui.label(format!(
+                "Hadrian is gone, and Bar Kokhba has called the country to arms. In month \
+                 {SEVERUS}, Julius Severus takes command, with two great columns from Britain and \
+                 the Danube. He searches patiently, and starves out places he can surround."
+            ));
             ui.label(
-                "Hadrian is gone, and Bar Kokhba has called the country to arms. Julius Severus \
-                 will arrive from Britain in eighteen months.",
-            );
-            ui.label(
-                bold(format!("Reach {TARGET} legitimacy before he does."), 19.0).color(JUDEAN),
+                bold(
+                    format!("Reach {TARGET} legitimacy within {MONTHS} months."),
+                    19.0,
+                )
+                .color(JUDEAN),
             );
             ui.label(
                 "Raise your banner where the garrison is gone, then mint coins and hold on: every \

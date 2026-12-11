@@ -52,6 +52,18 @@ pub fn target(s: &GameState, from: RegionId) -> Option<RegionId> {
         .max_by_key(|&r| s.alarm(r) * 2 - from.distance(r) * 3)
 }
 
+/// Under Severus, the faintest sign nearby is searched: a place one road away
+/// (or here) that has been seen at all, or heard of.
+fn sign(s: &GameState, from: RegionId) -> Option<RegionId> {
+    std::iter::once(from)
+        .chain(from.neighbors())
+        .filter(|&r| {
+            let reg = s.region(r);
+            reg.exposure >= 1 || reg.noise >= 2
+        })
+        .max_by_key(|&r| (s.region(r).exposure + s.region(r).noise, r == from))
+}
+
 /// What the next column to act will do, and why.
 pub fn decide(s: &GameState) -> Option<(Column, Effect, Why)> {
     let ready = |c: &&Column| !c.done && (!c.moved || s.region(c.at).in_plain_sight());
@@ -68,7 +80,8 @@ pub fn decide(s: &GameState) -> Option<(Column, Effect, Why)> {
     if c.strength < 4 && s.region(c.at).garrison > 3 {
         return Some((c, Effect::RestColumn { column }, Why::Rest));
     }
-    let (to, why) = match target(s, c.at) {
+    let target = target(s, c.at).or_else(|| s.severus().then(|| sign(s, c.at)).flatten());
+    let (to, why) = match target {
         Some(t) if t == c.at => return Some((c, sweep, Why::Search)),
         Some(t) => (
             c.at.neighbors().min_by_key(|n| n.distance(t)),

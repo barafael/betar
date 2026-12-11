@@ -20,6 +20,12 @@ pub const GLORY: i32 = 3;
 pub const MAX_NOISE: i32 = 3;
 /// The most that stale air in the tunnels adds to the chance of being found.
 pub const MAX_STALE: i32 = 20;
+/// The month Julius Severus takes command, with two great columns.
+pub const SEVERUS: u32 = 9;
+/// The strength of each of his columns.
+pub const SEVERUS_STRENGTH: i32 = 14;
+/// What his patient searches add to the chance of finding the rebels.
+pub const THOROUGH: i32 = 10;
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Region {
@@ -95,8 +101,9 @@ pub enum Phase {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Outcome {
-    /// The state stands before Severus arrives.
+    /// The state stands.
     Established,
+    /// Time ran out: Betar is besieged.
     Unfinished,
     Crushed,
 }
@@ -280,9 +287,31 @@ impl GameState {
         (self.region(r).down * 5).min(MAX_STALE)
     }
 
+    /// Severus is in command: Rome searches patiently and closes in.
+    pub fn severus(&self) -> bool {
+        self.month >= SEVERUS
+    }
+
+    /// Chance in percent that a Roman search of `r` finds the rebels.
+    pub fn search_chance(&self, r: RegionId) -> i32 {
+        let reg = self.region(r);
+        let thorough = if self.severus() && !reg.free {
+            THOROUGH
+        } else {
+            0
+        };
+        (crate::find_chance(reg) + thorough).min(100)
+    }
+
     /// Whether a Roman search of `r` would find the rebels this month.
     pub fn search_finds(&self, r: RegionId) -> bool {
-        self.omen(Omen::Search(r)).percent() < crate::find_chance(self.region(r))
+        self.omen(Omen::Search(r)).percent() < self.search_chance(r)
+    }
+
+    /// Whether every road out of `r` is held by a column or a garrison.
+    pub fn encircled(&self, r: RegionId) -> bool {
+        r.neighbors()
+            .all(|n| self.region(n).garrison > 0 || self.columns.iter().any(|c| c.at == n))
     }
 
     /// How badly the Romans want a region, judging only by what they can see.

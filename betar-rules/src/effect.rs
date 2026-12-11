@@ -516,20 +516,45 @@ pub fn reinforcements(month: u32) -> Option<i32> {
     month.is_multiple_of(2).then_some(6 + month as i32 * 2 / 3)
 }
 
+fn land(s: &mut GameState, strength: i32, at: RegionId) {
+    let id = ColumnId(s.next_column);
+    s.next_column += 1;
+    s.columns.push(Column {
+        id,
+        strength,
+        at,
+        moved: false,
+        done: false,
+    });
+}
+
 fn end_month(s: &mut GameState) {
     if let Some(strength) = reinforcements(s.month) {
-        let id = ColumnId(s.next_column);
-        s.next_column += 1;
-        s.columns.push(Column {
-            id,
-            strength,
-            at: RegionId::Caesarea,
-            moved: false,
-            done: false,
-        });
+        land(s, strength, RegionId::Caesarea);
         s.say(format!(
             "A fresh column of {strength} bands lands at Caesarea."
         ));
+    }
+    if s.month + 1 == SEVERUS {
+        land(s, SEVERUS_STRENGTH, RegionId::Caesarea);
+        land(s, SEVERUS_STRENGTH, RegionId::Jerusalem);
+        s.say(format!(
+            "Julius Severus takes command, with legions from Britain and the Danube: two \
+             columns of {SEVERUS_STRENGTH}, at Caesarea and Jerusalem."
+        ));
+    }
+    if s.severus() {
+        for r in RegionId::ALL {
+            if s.region(r).fighters > 0 && !s.region(r).free && s.encircled(r) {
+                s.region_mut(r).fighters -= 1;
+                s.rebel_losses += 1;
+                s.grain = (s.grain - 2).max(0);
+                s.say(format!(
+                    "{}: every road is held. Hunger and fear thin the bands. -1 band, -2 grain",
+                    r.name()
+                ));
+            }
+        }
     }
     s.grain += s.grain_income() - s.upkeep();
     if s.grain < 0 {
