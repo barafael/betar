@@ -23,7 +23,7 @@ impl Plugin for CameraPlugin {
 }
 
 /// How far from the center of the world the camera may look.
-const REACH: f32 = 72.0;
+const REACH: f32 = 88.0;
 
 #[derive(Component)]
 pub struct View {
@@ -105,7 +105,7 @@ fn steer(
             MouseScrollUnit::Line => scroll.delta.y,
             MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
         };
-        view.dist = (view.dist * (-notches * 0.1).exp()).clamp(6.0, 120.0);
+        view.dist = (view.dist * (-notches * 0.1).exp()).clamp(6.0, 130.0);
     }
 
     // Glide toward where the player asked to look.

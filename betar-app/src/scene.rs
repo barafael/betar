@@ -24,7 +24,7 @@ impl Plugin for ScenePlugin {
                 brightness: 550.0,
                 ..default()
             })
-            .add_systems(PreStartup, make_paint)
+            .add_systems(PreStartup, (air::load_old_map, make_paint).chain())
             .add_systems(Startup, setup)
             .add_systems(Update, bob);
     }
@@ -43,9 +43,14 @@ struct Ship {
     off: f32,
 }
 
-fn make_paint(mut commands: Commands, mut materials: ResMut<Assets<AirMaterial>>) {
+fn make_paint(
+    mut commands: Commands,
+    mut materials: ResMut<Assets<AirMaterial>>,
+    old_map: Res<air::OldMap>,
+) {
     commands.insert_resource(Paint(materials.add(air::material(
         Kind::Paint,
+        &old_map,
         StandardMaterial {
             perceptual_roughness: 0.95,
             reflectance: 0.15,
@@ -59,6 +64,7 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<AirMaterial>>,
     paint: Res<Paint>,
+    old_map: Res<air::OldMap>,
 ) {
     commands.spawn((
         DirectionalLight {
@@ -116,6 +122,7 @@ fn setup(
 
     let water = materials.add(air::material(
         Kind::Water,
+        &old_map,
         StandardMaterial {
             alpha_mode: AlphaMode::Blend,
             perceptual_roughness: 0.25,
@@ -128,8 +135,8 @@ fn setup(
         MeshMaterial3d(water.clone()),
         bevy::light::NotShadowCaster,
     ));
-    let med = sea((-102.0, -14.0), (-124.0, 70.0), 1.2, 0.09, |x, z| {
-        let t = ((terrain::coast(z) - x) / 13.0).clamp(0.0, 1.0);
+    let med = sea((-104.0, 0.0), (-122.0, 46.0), 1.2, 0.09, |x, z| {
+        let t = (-terrain::inland(x, z) / 13.0).clamp(0.0, 1.0);
         let l = Color::srgb(0.20 - 0.14 * t, 0.72 - 0.34 * t, 0.76 - 0.14 * t).to_linear();
         [l.red, l.green, l.blue, 0.62 + 0.38 * t]
     });
@@ -169,7 +176,7 @@ fn setup(
             ship_,
         ));
     };
-    for (x, z, yaw) in [(-30.4, -20.3, 0.9), (-39.0, 12.0, 2.2)] {
+    for (x, z, yaw) in [(-30.4, -20.3, 0.9), (-45.0, 1.0, 2.2)] {
         launch(
             x,
             z,
@@ -180,7 +187,7 @@ fn setup(
             },
         );
     }
-    for (off, z, speed) in [(13.0, -8.0, 0.5), (20.0, 30.0, 0.4), (16.0, -45.0, -0.45)] {
+    for (off, z, speed) in [(13.0, -8.0, 0.5), (20.0, -2.0, 0.4), (16.0, -45.0, -0.45)] {
         let x = terrain::coast(z) - off;
         launch(
             x,
@@ -213,8 +220,8 @@ fn sea(
             let (x, z) = (x0 + i as f32 * step, z0 + j as f32 * step);
             flat.push(Vec3::new(x, 0.0, z));
             colors.push(color(x, z));
-            let d = if x < 0.0 {
-                terrain::coast(z) - x
+            let d = if x < 0.0 || z < -90.0 {
+                -terrain::inland(x, z)
             } else {
                 999.0
             };
@@ -259,8 +266,8 @@ fn bob(time: Res<Time>, mut ships: Query<(&Ship, &mut Transform)>) {
         if ship.speed != 0.0 {
             // Follow the trend of the coast, and come back around through the mist.
             let mut z = tf.translation.z - ship.speed * time.delta_secs();
-            if !(-78.0..40.0).contains(&z) {
-                z = if z < 0.0 { 40.0 } else { -78.0 };
+            if !(-88.0..2.0).contains(&z) {
+                z = if z < 0.0 { 2.0 } else { -88.0 };
             }
             let x = |z: f32| {
                 (-3..=3)

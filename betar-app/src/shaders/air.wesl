@@ -23,6 +23,8 @@ struct Air {
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> air: Air;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var old_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var old_map_sampler: sampler;
 
 // Each kind of material compiles its own variant of this, under one of the names
 // in air.rs: PAINT, WATER, CLOUD, MIST, STORM, OLD_MAP or SMOKE.
@@ -125,7 +127,7 @@ fn dust(p: vec2<f32>) -> f32 {
 
 // The world is a disk, as in terrain.rs.
 const CENTER = vec2<f32>(2.0, -18.0);
-const RADIUS = 86.0;
+const RADIUS = 100.0;
 
 // Distance inside the edge of the world; below 0 beyond it.
 fn calm_inside(p: vec2<f32>) -> f32 {
@@ -139,21 +141,18 @@ fn inside(p: vec2<f32>) -> f32 {
 
 // 1 over the sea, which lies west of the country and north of Egypt.
 fn at_sea(p: vec2<f32>) -> f32 {
-    return (1.0 - smoothstep(-46.0, -16.0, p.x)) * (1.0 - smoothstep(36.0, 84.0, p.y));
+    let coast = -33.0 + 16.0 * (1.0 - smoothstep(-92.0, -70.0, p.y));
+    return (1.0 - smoothstep(-14.0, 14.0, p.x - coast)) * (1.0 - smoothstep(6.0, 40.0, p.y));
 }
 
-// How far inside the edge the haze begins. Fog at sea comes on slowly.
-fn reach(p: vec2<f32>) -> f32 {
-    return mix(26.0, 46.0, at_sea(p));
-}
-
-// How deep in the haze: 0 in the open, 1 lost in it.
+// How far the country has turned into the old map: 0 not at all, 1 wholly.
 fn edge(p: vec2<f32>) -> f32 {
-    let r = reach(p);
-    if calm_inside(p) > r + 14.0 {
+    // The sea takes its time.
+    let reach = mix(24.0, 36.0, at_sea(p));
+    if calm_inside(p) > reach + 14.0 {
         return 0.0;
     }
-    return 1.0 - smoothstep(0.0, r, inside(p));
+    return 1.0 - smoothstep(0.0, reach, inside(p));
 }
 
 // The color of the haze: a sandstorm on land, fog at sea.
@@ -188,16 +187,27 @@ fn cloud_shadow(p: vec3<f32>) -> f32 {
     return min(s, 1.0);
 }
 
-// Where a point lies on the old map. At the edge of the world the two agree: the
-// coasts meet near Gaza in the south and Acre in the north. Further out the old
-// map draws closer, so that more of it can be seen.
+// Where a point lies on the old map. Within the world the two agree on the Dead
+// Sea, Galilee and the coast. Beyond it the old map draws closer, so that more
+// of it can be seen.
 fn on_old_map(p: vec2<f32>) -> vec2<f32> {
     let out = p - CENTER;
     let r = max(length(out), 1.0);
-    let q = CENTER + out / r * (r + 2.0 * max(r - RADIUS, 0.0)) - vec2(-34.0, 60.0);
-    // Turned and scaled to pixels, counted from Gaza.
-    let pixel = vec2(3.859 * q.x - 0.967 * q.y, 0.967 * q.x + 3.859 * q.y);
-    return (pixel + vec2(1834.0, 2314.0)) / 4096.0;
+    let q = CENTER + out / r * (r + 1.6 * max(r - RADIUS, 0.0));
+    return ((q - vec2(4.0, -12.5)) * 4.425 + vec2(2069.0, 2176.0)) / 4096.0;
+}
+
+// What lies beyond the country: the old map, and further out ever thicker haze.
+fn beyond(p: vec2<f32>) -> vec3<f32> {
+    let s = inside(p);
+    let gone = 1.0 - smoothstep(-58.0, 0.0, s);
+    var veil = 0.10 + 0.32 * at_sea(p) + gone;
+    veil += 0.8 * (0.3 + gone) * (fbm(p * 0.028 - vec2(0.09, 0.03) * globals.time + 40.0, 4) - 0.5);
+    veil = clamp(veil, 0.05, 1.0);
+    let uv = on_old_map(p);
+    let print = textureSampleLevel(old_map, old_map_sampler, uv, 0.0).rgb * vec3(1.30, 1.18, 0.95);
+    let ink = mix(print, vec3(1.12, 0.98, 0.74), 0.22);
+    return mix(ink, haze(p), veil);
 }
 
 fn ripples(p: vec2<f32>) -> f32 {
@@ -216,7 +226,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // What can hardly be seen is dropped before the costly parts.
     @if(STORM)
-    if calm_inside(p.xz) > reach(p.xz) + 10.0 {
+    if calm_inside(p.xz) > 0.0 {
         discard;
     }
     @if(OLD_MAP)
@@ -228,11 +238,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         discard;
     }
 
-    var vertex = in;
-    @if(OLD_MAP) {
-        vertex.uv = on_old_map(p.xz);
-    }
-    var pbr = pbr_input_from_standard_material(vertex, is_front);
+    var pbr = pbr_input_from_standard_material(in, is_front);
     @if(PAINT || WATER) {
         pbr.material.base_color = alpha_discard(
             pbr.material.flags, pbr.material.alpha_cutoff, pbr.material.base_color);
@@ -254,7 +260,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let wrap = smoothstep(-0.9, 0.1, facing) * (1.0 - smoothstep(0.1, 0.5, facing));
         color = vec4(color.rgb + pbr.material.base_color.rgb * 0.5 * wrap, color.a);
         if e > 0.0 {
-            color = vec4(mix(color.rgb, haze(p.xz), e), 1.0);
+            color = vec4(mix(color.rgb, beyond(p.xz), e), 1.0);
         }
     }
 
@@ -291,7 +297,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr.material.base_color = vec4(mix(base.rgb * glint, vec3(0.95), foam), max(base.a, foam));
         color = apply_pbr_lighting(pbr);
         if e > 0.0 {
-            color = vec4(mix(color.rgb, haze(p.xz), e), mix(color.a, 1.0, e));
+            color = vec4(mix(color.rgb, beyond(p.xz), e), mix(color.a, 1.0, e));
         }
     }
 
@@ -327,7 +333,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     @if(STORM) {
         let s = inside(p.xz);
-        let band = (1.0 - smoothstep(-4.0, reach(p.xz) - 4.0, s)) * mix(0.5, 1.0, smoothstep(-60.0, -8.0, s));
+        let band = 1.0 - smoothstep(-66.0, -6.0, s);
         let a = 0.62 * band * smoothstep(3.0, 18.0, far);
         if a < 0.01 {
             discard;
@@ -337,15 +343,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 
     @if(OLD_MAP) {
-        // The engraving shows through the dust, and is lost again at its own rim.
-        let s = inside(p.xz);
-        var veil = mix(0.20, 1.0, smoothstep(-42.0, -3.0, s));
-        veil += 1.5 * (fbm(p.xz * 0.028 - vec2(0.09, 0.03) * t + 40.0, 4) - 0.5);
-        let rim = min(min(vertex.uv.x, 1.0 - vertex.uv.x), min(vertex.uv.y, 1.0 - vertex.uv.y));
-        veil = max(veil, 1.0 - smoothstep(0.0, 0.10, rim));
-        veil = max(clamp(veil, 0.16, 1.0), smoothstep(-8.0, 0.0, s));
-        let ink = pbr.material.base_color.rgb * vec3(1.25, 1.12, 0.88);
-        color = vec4(mix(ink, haze(p.xz), veil), 1.0);
+        color = vec4(beyond(p.xz), 1.0);
     }
 
     var out: FragmentOutput;

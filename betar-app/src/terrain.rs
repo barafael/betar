@@ -8,8 +8,8 @@ use bevy::{platform::collections::HashMap, prelude::*};
 use std::sync::OnceLock;
 
 const STEP: f32 = 0.4;
-const X: (f32, f32) = (-48.0, 88.0);
-const Z: (f32, f32) = (-112.0, 72.0);
+const X: (f32, f32) = (-100.0, 104.0);
+const Z: (f32, f32) = (-120.0, 84.0);
 /// How large buildings stand on the map.
 pub const BUILD: f32 = 0.8;
 pub const DEAD_SEA_LEVEL: f32 = -0.6;
@@ -42,7 +42,16 @@ pub fn coast(z: f32) -> f32 {
         + 0.8 * (s * 0.51 + 2.0).sin()
         + 2.2 * (noise(s * 0.33, 11.0) - 0.5)
         + 0.9 * (noise(s * 0.8, 17.0) - 0.5);
-    2.0 * (-14.3 - (s + 10.0) * 0.03 + wild * bays) + 0.5 * wild * (noise(z, 5.0) - 0.5)
+    // Toward Phoenicia the shore leans east, and below Gaza it turns to Egypt.
+    let trend = 13.0 * smooth(-68.0, -92.0, z) - 58.0 * smooth(2.0, 30.0, z)
+        + 2.6 * smooth(4.0, 14.0, z) * (z * 0.55).sin();
+    trend + 2.0 * (-14.3 - (s + 10.0) * 0.03 + wild * bays) + 0.5 * wild * (noise(z, 5.0) - 0.5)
+}
+
+/// How far inland, or below 0 out at sea, allowing for a slanting coast.
+pub fn inland(x: f32, z: f32) -> f32 {
+    let slant = (coast(z + 3.0) - coast(z - 3.0)) / 6.0;
+    (x - coast(z)) / (1.0 + slant * slant).sqrt()
 }
 
 /// Below 1 inside the Dead Sea.
@@ -129,8 +138,8 @@ pub fn villages() -> [Vec2; 16] {
     [
         JERICHO,
         shore(-3.0, 2.6),                     // Joppa
-        shore(22.0, 4.5),                     // Azotus
-        shore(37.0, 3.0),                     // Ascalon
+        shore(6.0, 3.5),                      // Azotus
+        shore(14.0, 8.0),                     // Ascalon
         shore(-52.0, 3.5),                    // Dora
         Vec2::new(-16.0, -6.0),               // Lydda
         Vec2::new(-5.5, -9.0),                // Emmaus
@@ -148,7 +157,7 @@ pub fn villages() -> [Vec2; 16] {
 
 /// The world is a disk, as in `air.wesl`.
 pub const CENTER: Vec2 = Vec2::new(2.0, -18.0);
-const RADIUS: f32 = 86.0;
+const RADIUS: f32 = 100.0;
 
 /// Distance inside the edge of the world, below 0 beyond it. The sandstorm in
 /// `air.wesl` has covered everything by the time this reaches 0.
@@ -163,7 +172,7 @@ fn raw_height(x: f32, z: f32) -> f32 {
 }
 
 fn open_height(x: f32, z: f32) -> f32 {
-    let d = x - coast(z);
+    let d = inland(x, z);
     if d < 0.0 {
         return (d * 0.35).max(-1.6);
     }
@@ -220,11 +229,14 @@ pub fn ground(x: f32, z: f32) -> Vec3 {
 
 /// How green the land is, 0..1.
 pub fn lushness(x: f32, z: f32) -> f32 {
-    let d = x - coast(z);
+    let d = inland(x, z);
     let patch = 0.6 * noise(x * 0.3 + 40.0, z * 0.3) + 0.4 * noise(x * 0.7, z * 0.7);
     let w = x + wander(x, z) + 4.0 * (patch - 0.5);
     let north = smooth(-22.0, -60.0, z);
-    let plain = smooth(0.8, 2.4, d) * (1.0 - smooth(-11.0, 3.0, w));
+    // The green plain dries up toward the Negev.
+    let plain = smooth(0.8, 2.4, d)
+        * (1.0 - smooth(-11.0, 3.0, w))
+        * (1.0 - 0.9 * smooth(16.0, 46.0, z + 10.0 * (patch - 0.5)));
     let bank = 2.0 + 4.0 * noise(z * 0.15, 21.0);
     let jordan = (1.0 - near_jordan(x, z) / bank).max(0.0)
         * (1.0 - smooth(-10.0, -3.0, z + 8.0 * (patch - 0.5)));
@@ -266,7 +278,7 @@ const GRASS: Rgb = [0.56, 0.68, 0.28];
 const LUSH: Rgb = [0.33, 0.56, 0.22];
 
 fn color(p: Vec3, steep: f32) -> Rgb {
-    let d = p.x - coast(p.z);
+    let d = inland(p.x, p.z);
     let salt = 1.0 - {
         let rim = 1.04 + 0.16 * noise(p.x * 0.6, p.z * 0.6 + 50.0);
         smooth(rim, rim + 0.12, dead_sea(p.x, p.z))
@@ -404,7 +416,8 @@ pub fn meshes() -> Vec<Mesh> {
             let at = |i: usize, j: usize| (X.0 + i as f32 * STEP, Z.0 + j as f32 * STEP);
             let inside = |i: usize, j: usize| {
                 let (x, z) = at(i, j);
-                inside(x, z) >= -1.0
+                // Nor does the bed of the open sea show.
+                inside(x, z) >= -1.0 && inland(x, z) > -18.0
             };
             if !(i0..=i1).any(|i| (j0..=j1).any(|j| inside(i, j))) {
                 continue;
@@ -528,13 +541,13 @@ pub fn scatter() -> Vec<Scatter> {
     let mut tiles: HashMap<(i32, i32), Vec<Thing>> = HashMap::default();
     let roads: Vec<_> = ROADS.iter().map(|&(a, b)| road(a, b)).collect();
     let villages = villages();
-    for n in 0..58_000u32 {
+    for n in 0..115_000u32 {
         let r = |k: u32| hash(n * 8 + k);
-        let (x, z) = (-36.0 + r(0) * 98.0, -92.0 + r(1) * 154.0);
+        let (x, z) = (-75.0 + r(0) * 167.0, -108.0 + r(1) * 180.0);
         let by_river = near_jordan(x, z) < 1.0 || (z < -60.0 && galilee(x, z) < 1.25);
         let by_arches = (x - aqueduct(z)).abs() < 0.5 && (-47.0..-21.0).contains(&z);
-        let d = x - coast(z);
-        if inside(x, z) < 6.0 || d < 1.0 || dead_sea(x, z) < 1.14 || by_river || by_arches {
+        let d = inland(x, z);
+        if inside(x, z) < 12.0 || d < 1.0 || dead_sea(x, z) < 1.14 || by_river || by_arches {
             continue;
         }
         let p2 = Vec2::new(x, z);

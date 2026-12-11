@@ -55,6 +55,9 @@ pub struct AirUniform {
 pub struct Air {
     #[uniform(100)]
     data: AirUniform,
+    #[texture(101)]
+    #[sampler(102)]
+    old_map: Handle<Image>,
     kind: Kind,
 }
 
@@ -96,20 +99,26 @@ impl MaterialExtension for Air {
     }
 }
 
-pub fn material(kind: Kind, base: StandardMaterial) -> AirMaterial {
+/// The old map that the country fades into.
+#[derive(Resource, Clone)]
+pub struct OldMap(pub Handle<Image>);
+
+pub fn material(kind: Kind, old_map: &OldMap, base: StandardMaterial) -> AirMaterial {
     ExtendedMaterial {
         base,
         extension: Air {
             data: AirUniform { clouds: CLOUDS },
+            old_map: old_map.0.clone(),
             kind,
         },
     }
 }
 
 /// Something see-through; a higher `bias` draws later.
-fn haze(kind: Kind, bias: f32) -> AirMaterial {
+fn haze(kind: Kind, old_map: &OldMap, bias: f32) -> AirMaterial {
     material(
         kind,
+        old_map,
         StandardMaterial {
             alpha_mode: AlphaMode::Blend,
             depth_bias: bias,
@@ -132,6 +141,20 @@ const CLOUDS: [Vec4; 6] = [
 fn cloud_at(c: Vec4, time: f32) -> Vec3 {
     let x = ((c.x + time * 0.9) / 170.0).fract() * 170.0 - 90.0;
     Vec3::new(x, c.y, c.z)
+}
+
+/// Reads the old map. Must come before any material is made.
+pub fn load_old_map(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let image = Image::from_buffer(
+        include_bytes!("../../assets/map/theatrum-historicum.jpg"),
+        bevy::image::ImageType::Extension("jpg"),
+        bevy::image::CompressedImageFormats::NONE,
+        true,
+        bevy::image::ImageSampler::linear(),
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .expect("the old map is a valid image");
+    commands.insert_resource(OldMap(images.add(image)));
 }
 
 pub struct AirPlugin;
@@ -164,10 +187,10 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<AirMaterial>>,
-    mut images: ResMut<Assets<Image>>,
+    old_map: Res<OldMap>,
     paint: Res<Paint>,
 ) {
-    let cloud = materials.add(haze(Kind::Cloud, 60.0));
+    let cloud = materials.add(haze(Kind::Cloud, &old_map, 60.0));
     for (n, c) in CLOUDS.into_iter().enumerate() {
         commands.spawn((
             Mesh3d(meshes.add(cloud_mesh(n as u32, c.w))),
@@ -179,7 +202,7 @@ fn setup(
     }
 
     // Banks of mist lie on the sea in layers.
-    let mist = materials.add(haze(Kind::Mist, 20.0));
+    let mist = materials.add(haze(Kind::Mist, &old_map, 20.0));
     let mist_mesh = meshes.add(mist_mesh());
     for y in [0.35, 0.75, 1.2] {
         commands.spawn((
@@ -191,30 +214,21 @@ fn setup(
     }
 
     // Beyond the edge: an old map under a sandstorm.
-    let image = Image::from_buffer(
-        include_bytes!("../../assets/map/theatrum-historicum.jpg"),
-        bevy::image::ImageType::Extension("jpg"),
-        bevy::image::CompressedImageFormats::NONE,
-        true,
-        bevy::image::ImageSampler::linear(),
-        RenderAssetUsages::RENDER_WORLD,
-    )
-    .expect("the old map is a valid image");
-    let old_map = materials.add(material(
+    let paper = materials.add(material(
         Kind::OldMap,
+        &old_map,
         StandardMaterial {
-            base_color_texture: Some(images.add(image)),
             unlit: true,
             ..default()
         },
     ));
     commands.spawn((
         Mesh3d(meshes.add(sheet(900.0))),
-        MeshMaterial3d(old_map),
+        MeshMaterial3d(paper),
         NotShadowCaster,
         Transform::from_xyz(0.0, 0.0, 0.0),
     ));
-    let storm = materials.add(haze(Kind::Storm, 40.0));
+    let storm = materials.add(haze(Kind::Storm, &old_map, 40.0));
     let storm_mesh = meshes.add(sheet(700.0));
     for y in [0.5, 3.0, 6.0, 10.0] {
         commands.spawn((
@@ -250,7 +264,7 @@ fn setup(
         }
     }
 
-    let haze = materials.add(haze(Kind::Smoke, 30.0));
+    let haze = materials.add(haze(Kind::Smoke, &old_map, 30.0));
     let puff = meshes.add(Sphere::new(1.0).mesh().ico(4).expect("few subdivisions"));
     for (n, v) in terrain::villages().into_iter().enumerate().step_by(2) {
         for i in 0..6 {
@@ -300,8 +314,6 @@ fn sheet(half: f32) -> Mesh {
         corners.map(|(x, z)| [x, 0.0, z]).to_vec(),
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4])
-    // The shader finds its own place on the old map, but needs the attribute.
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; 4])
     .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]))
 }
 
@@ -311,7 +323,7 @@ fn mist_mesh() -> Mesh {
     let (mut pos, mut uv, mut idx) = (vec![], vec![], vec![]);
     let rows = 60u32;
     for j in 0..=rows {
-        let z = -112.0 + 180.0 * j as f32 / rows as f32;
+        let z = -124.0 + 150.0 * j as f32 / rows as f32;
         for d in OUT {
             pos.push([terrain::coast(z) - d, 0.0, z]);
             uv.push([d, 0.0]);
