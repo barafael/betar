@@ -177,3 +177,277 @@ fn romans_ignore_hidden_rebels() {
         Some(RegionId::EinGedi)
     );
 }
+
+/// Every order the lookahead bot weighs: all legal ones, marching with all or
+/// half of the bands, or ending the month.
+fn options(s: &GameState) -> Vec<Option<(RegionId, Order)>> {
+    let mut all = vec![None];
+    for r in RegionId::ALL {
+        let simple = [
+            Order::Hide,
+            Order::Dig,
+            Order::Recruit,
+            Order::Requisition,
+            Order::Ambush,
+            Order::Storm,
+            Order::Proclaim,
+        ];
+        let f = s.region(r).fighters;
+        let marches = r
+            .neighbors()
+            .flat_map(|to| [f, f / 2].map(|count| Order::March { to, count }));
+        for o in simple.into_iter().chain(marches) {
+            if ok(s, r, o) && !all.contains(&Some((r, o))) {
+                all.push(Some((r, o)));
+            }
+        }
+    }
+    all
+}
+
+/// How well a game played on by `careful` turns out, roughly 0..1.
+fn rollout(mut s: GameState, dice: &mut Dice) -> f32 {
+    while s.outcome.is_none() {
+        let e = match s.phase {
+            Phase::Rebels => match careful(&s) {
+                Some((at, order)) => Effect::Rebel {
+                    at,
+                    order,
+                    rolls: dice.rolls(),
+                },
+                None => Effect::EndRebelPhase,
+            },
+            Phase::Romans => rome::next_effect(&s, dice),
+        };
+        apply_effect(&mut s, &e).expect("legal effect");
+    }
+    let share = s.legitimacy as f32 / TARGET as f32;
+    match s.outcome {
+        Some(Outcome::Established) => 1.0 + 0.01 * MONTHS.saturating_sub(s.month) as f32,
+        Some(Outcome::Unfinished) => 0.2 * share,
+        _ => 0.1 * share,
+    }
+}
+
+/// A skilled player: tries each order, plays each out a few times, takes the
+/// best. It sees what the player sees, and the dice it plays out are fresh.
+fn lookahead(s: &GameState, dice: &mut Dice) -> Option<(RegionId, Order)> {
+    const TRIES: u32 = 10;
+    let mut best = (f32::MIN, None);
+    for o in options(s) {
+        let mut score = 0.0;
+        for _ in 0..TRIES {
+            let mut t = s.clone();
+            let e = match o {
+                Some((at, order)) => Effect::Rebel {
+                    at,
+                    order,
+                    rolls: dice.rolls(),
+                },
+                None => Effect::EndRebelPhase,
+            };
+            apply_effect(&mut t, &e).expect("legal effect");
+            score += rollout(t, dice);
+        }
+        if score > best.0 {
+            best = (score, o);
+        }
+    }
+    best.1
+}
+
+/// Where each column would march first this Roman phase.
+fn forecast(s: &GameState) -> Vec<Option<RegionId>> {
+    let mut s = s.clone();
+    let mut dice = Dice::new(999);
+    if s.phase == Phase::Rebels {
+        apply_effect(&mut s, &Effect::EndRebelPhase).expect("legal effect");
+    }
+    let ids: Vec<_> = s.columns.iter().map(|c| c.id).collect();
+    let mut first = vec![None; ids.len()];
+    while s.outcome.is_none() && s.phase == Phase::Romans {
+        let e = rome::next_effect(&s, &mut dice);
+        if let Effect::MoveColumn { column, to } = e
+            && let Some(i) = ids.iter().position(|&id| id == column)
+        {
+            first[i].get_or_insert(to);
+        }
+        apply_effect(&mut s, &e).expect("legal effect");
+    }
+    first
+}
+
+#[derive(Default)]
+struct Tally {
+    games: u32,
+    won: u32,
+    crushed: u32,
+    won_by: u32,
+    orders: std::collections::BTreeMap<String, u32>,
+    columns: u32,
+    redirected: u32,
+}
+
+impl Tally {
+    fn add(&mut self, s: &GameState, orders: &[Order], (columns, redirected): (u32, u32)) {
+        self.games += 1;
+        match s.outcome {
+            Some(Outcome::Established) => {
+                self.won += 1;
+                self.won_by += s.month;
+            }
+            Some(Outcome::Crushed) => self.crushed += 1,
+            _ => {}
+        }
+        for o in orders {
+            let name = format!("{o:?}");
+            let name = name
+                .split([' ', '{'])
+                .next()
+                .unwrap_or_default()
+                .to_string();
+            *self.orders.entry(name).or_default() += 1;
+        }
+        self.columns += columns;
+        self.redirected += redirected;
+    }
+
+    fn share(&self, order: &str) -> f32 {
+        let all: u32 = self.orders.values().sum();
+        100.0 * self.orders.get(order).copied().unwrap_or(0) as f32 / all.max(1) as f32
+    }
+
+    fn won(&self) -> f32 {
+        100.0 * self.won as f32 / self.games as f32
+    }
+
+    fn report(&self, name: &str) {
+        let mix: Vec<_> = self
+            .orders
+            .keys()
+            .map(|k| format!("{k} {:.0}%", self.share(k)))
+            .collect();
+        println!(
+            "{name}: {} games, won {:.0}% (by month {:.1}), crushed {:.0}% | {} | orders redirected {:.0}% of {} column-months",
+            self.games,
+            self.won(),
+            self.won_by as f32 / self.won.max(1) as f32,
+            100.0 * self.crushed as f32 / self.games as f32,
+            mix.join(", "),
+            100.0 * self.redirected as f32 / self.columns.max(1) as f32,
+            self.columns,
+        );
+    }
+}
+
+/// Plays one game, noting how often the rebels' orders changed where a column
+/// was about to march.
+fn tally_game(seed: u64, skilled: bool, tally: &mut Tally) {
+    let mut s = GameState::default();
+    let mut dice = Dice::new(seed);
+    let mut orders = vec![];
+    let (mut columns, mut redirected) = (0, 0);
+    let mut planned = None;
+    while s.outcome.is_none() {
+        if s.phase == Phase::Rebels && planned.is_none() {
+            planned = Some(forecast(&s));
+        }
+        let e = match s.phase {
+            Phase::Rebels => {
+                let choice = if skilled {
+                    lookahead(&s, &mut dice)
+                } else {
+                    careful(&s)
+                };
+                match choice {
+                    Some((at, order)) => {
+                        orders.push(order);
+                        Effect::Rebel {
+                            at,
+                            order,
+                            rolls: dice.rolls(),
+                        }
+                    }
+                    None => {
+                        let after = forecast(&s);
+                        let before = planned.take().unwrap_or_default();
+                        for (a, b) in after.iter().zip(&before) {
+                            columns += 1;
+                            redirected += u32::from(a != b);
+                        }
+                        Effect::EndRebelPhase
+                    }
+                }
+            }
+            Phase::Romans => rome::next_effect(&s, &mut dice),
+        };
+        apply_effect(&mut s, &e).expect("legal effect");
+    }
+    tally.add(&s, &orders, (columns, redirected));
+}
+
+/// What a skilled player makes of the game, against the bands the design aims
+/// for. Slow: `cargo test --release -p betar-rules -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn skill() {
+    // The bands are enforced once the rules have been retuned for them.
+    const ENFORCE: bool = false;
+    let run = |games: u64, skilled: bool| {
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()) as u64;
+        let parts: Vec<Tally> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..threads)
+                .map(|t| {
+                    scope.spawn(move || {
+                        let mut tally = Tally::default();
+                        for seed in (t + 1..=games).step_by(threads as usize) {
+                            tally_game(seed, skilled, &mut tally);
+                        }
+                        tally
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("no panic"))
+                .collect()
+        });
+        let mut all = Tally::default();
+        for p in parts {
+            all.games += p.games;
+            all.won += p.won;
+            all.crushed += p.crushed;
+            all.won_by += p.won_by;
+            all.columns += p.columns;
+            all.redirected += p.redirected;
+            for (k, v) in p.orders {
+                *all.orders.entry(k).or_default() += v;
+            }
+        }
+        all
+    };
+    let careful = run(300, false);
+    careful.report("careful");
+    let skilled = run(48, true);
+    skilled.report("lookahead");
+    if ENFORCE {
+        assert!(
+            (60.0..=80.0).contains(&skilled.won()),
+            "a skilled player usually wins"
+        );
+        assert!(
+            skilled.won_by as f32 / skilled.won.max(1) as f32 >= 11.0,
+            "but not quickly"
+        );
+        assert!(
+            (10.0..=35.0).contains(&careful.won()),
+            "a careful one sometimes"
+        );
+        assert!(
+            careful.crushed * 100 >= careful.games * 3,
+            "and can be crushed"
+        );
+        assert!(skilled.share("Ambush") >= 18.0, "ambushes carry the war");
+        assert!(skilled.share("Storm") <= 8.0, "storming is a last resort");
+    }
+}
