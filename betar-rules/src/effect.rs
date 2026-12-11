@@ -86,6 +86,12 @@ pub enum RuleError {
     GarrisonProtected,
     #[error("Only where the banner flies")]
     NotFree,
+    #[error("The walls are too strong: cut its supply instead")]
+    WallsTooStrong,
+    #[error("Not enough silver")]
+    NoSilver,
+    #[error("Coins were already struck here")]
+    AlreadyMinted,
     #[error("Too far")]
     TooFar,
     #[error("Not enough fighters")]
@@ -125,7 +131,7 @@ pub fn preview(s: &GameState, r: RegionId, order: Order) -> Result<String, RuleE
                 (range(o.romans), range(o.rebels))
             };
             format!(
-                "Column of {} at {}: kill {kill}, lose {lose}. +{exposed} exposure",
+                "Column of {} at {}: kill {kill}, lose {lose}, cut the supply around it. +{exposed} exposure",
                 c.strength,
                 c.at.name(),
             )
@@ -139,7 +145,9 @@ pub fn preview(s: &GameState, r: RegionId, order: Order) -> Result<String, RuleE
                 range(o.rebels)
             )
         }
-        Order::Proclaim => format!("+3 legitimacy, +1 support, +{exposed} exposure, -1 grain"),
+        Order::Proclaim => {
+            format!("+3 legitimacy, +1 support, +{exposed} exposure, -{MINT_COST} silver")
+        }
         Order::March { count, .. } => format!("{count} of {} fighters leave", reg.fighters),
     })
 }
@@ -174,9 +182,14 @@ fn check(s: &GameState, r: RegionId, order: Order) -> Result<(), RuleError> {
         Order::Ambush => ok(s.ambush_target(r).is_some(), NoColumn),
         Order::Storm => {
             ok(reg.garrison > 0, NoGarrison)?;
-            ok(s.columns.iter().all(|c| c.at != r), GarrisonProtected)
+            ok(s.columns.iter().all(|c| c.at != r), GarrisonProtected)?;
+            ok(reg.garrison <= STORMABLE, WallsTooStrong)
         }
-        Order::Proclaim => ok(reg.free, NotFree),
+        Order::Proclaim => {
+            ok(reg.free, NotFree)?;
+            ok(!reg.minted, AlreadyMinted)?;
+            ok(s.silver >= MINT_COST, NoSilver)
+        }
         Order::March { to, count } => {
             ok(r.borders(to), TooFar)?;
             ok((1..=reg.fighters).contains(&count), NotEnoughFighters)
@@ -274,6 +287,7 @@ fn expose(s: &mut GameState, r: RegionId, by: i32) {
 fn battle(s: &mut GameState, r: RegionId, romans: i32, rebels: i32) {
     s.region_mut(r).fighters -= rebels;
     s.arms += romans;
+    s.silver += romans;
     s.roman_losses += romans;
     s.rebel_losses += rebels;
 }
@@ -296,8 +310,18 @@ fn attack(
     (romans, rebels)
 }
 
+/// The garrison is gone; if rebels are there, the place is free.
+fn raise_banner(s: &mut GameState, r: RegionId) {
+    if s.region(r).fighters > 0 && !s.region(r).free {
+        s.region_mut(r).free = true;
+        s.legitimacy += 2;
+        s.say(format!("{} is free! +2 legitimacy", r.name()));
+    }
+}
+
 fn lower_banner(s: &mut GameState, r: RegionId) {
     s.region_mut(r).free = false;
+    s.region_mut(r).minted = false;
     s.legitimacy = (s.legitimacy - 2).max(0);
 }
 
@@ -339,6 +363,19 @@ fn rebel_order(s: &mut GameState, r: RegionId, order: Order, rolls: [Roll; 2]) {
                 "Ambush near {}: {romans} Roman and {rebels} rebel bands lost.",
                 c.at.name()
             ));
+            // The roads around it are no longer safe for the grain carts.
+            for place in RegionId::ALL {
+                if place == c.at || place.borders(c.at) {
+                    s.region_mut(place).cut = true;
+                }
+            }
+            let glory = romans / GLORY;
+            if glory > 0 {
+                s.legitimacy += glory;
+                s.say(format!(
+                    "The victory is sung in the villages. +{glory} legitimacy"
+                ));
+            }
             let hit = s.columns.iter_mut().find(|x| x.id == c.id);
             hit.expect("still there").strength -= romans;
             remove_dead_columns(s);
@@ -351,16 +388,15 @@ fn rebel_order(s: &mut GameState, r: RegionId, order: Order, rolls: [Roll; 2]) {
             s.say(format!(
                 "Assault on {name}: {romans} Roman and {rebels} rebel bands lost."
             ));
-            if s.region(r).garrison <= 0 && s.region(r).fighters > 0 {
-                s.region_mut(r).free = true;
-                s.legitimacy += 2;
-                s.say(format!("{name} is free! +2 legitimacy"));
+            if s.region(r).garrison <= 0 {
+                raise_banner(s, r);
             }
         }
         Order::Proclaim => {
             s.legitimacy += 3;
-            s.grain = (s.grain - 1).max(0);
+            s.silver -= MINT_COST;
             let reg = s.region_mut(r);
+            reg.minted = true;
             reg.support = (reg.support + 1).min(MAX_SUPPORT);
             expose(s, r, order.exposure());
             s.say(format!(
@@ -479,6 +515,21 @@ fn end_month(s: &mut GameState) {
         }
     }
     s.legitimacy += s.legitimacy_income();
+    for r in RegionId::ALL {
+        let reg = s.region_mut(r);
+        if !std::mem::take(&mut reg.cut) || reg.garrison <= 0 {
+            continue;
+        }
+        let lost = reg.garrison.min(STARVING);
+        reg.garrison -= lost;
+        s.say(format!(
+            "{}: cut off, the garrison starves. {lost} bands lost.",
+            r.name()
+        ));
+        if s.region(r).garrison <= 0 {
+            raise_banner(s, r);
+        }
+    }
     for reg in &mut s.regions {
         if !reg.acted {
             reg.exposure = (reg.exposure - 1).max(0);

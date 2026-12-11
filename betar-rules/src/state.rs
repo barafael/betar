@@ -4,10 +4,18 @@ use serde::{Deserialize, Serialize};
 pub const MONTHS: u32 = 18;
 pub const ORDERS: i32 = 3;
 /// Legitimacy at which the rebel state is established.
-pub const TARGET: i32 = 34;
+pub const TARGET: i32 = 50;
 pub const MAX_EXPOSURE: i32 = 5;
 pub const MAX_TUNNELS: i32 = 3;
 pub const MAX_SUPPORT: i32 = 5;
+/// The largest garrison that can be stormed; bigger ones must be starved.
+pub const STORMABLE: i32 = 3;
+/// What a garrison loses in a month its supply is cut.
+pub const STARVING: i32 = 2;
+/// Silver it takes to strike coins.
+pub const MINT_COST: i32 = 2;
+/// Roman bands killed in an ambush for each point of legitimacy.
+pub const GLORY: i32 = 3;
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Region {
@@ -21,6 +29,10 @@ pub struct Region {
     pub free: bool,
     /// Already received an order this month.
     pub acted: bool,
+    /// Its supply was cut this month: the garrison goes hungry.
+    pub cut: bool,
+    /// Coins were struck here since the banner was raised.
+    pub minted: bool,
 }
 
 impl Region {
@@ -98,6 +110,8 @@ pub struct GameState {
     pub log: Vec<(u32, String)>,
     /// Every place fighting happened, in order. The view watches it grow.
     pub clashes: Vec<RegionId>,
+    /// Taken from the Roman dead, and overstruck as rebel coins.
+    pub silver: i32,
     /// Where the omens come from.
     pub seed: u64,
     pub(crate) next_column: u32,
@@ -113,6 +127,8 @@ impl Default for GameState {
             garrison,
             free: false,
             acted: false,
+            cut: false,
+            minted: false,
         };
         Self {
             regions: [
@@ -142,6 +158,7 @@ impl Default for GameState {
             log: vec![(1, "Hadrian has left the East. The time has come.".into())],
             clashes: vec![],
             seed: 1,
+            silver: 0,
             next_column: 1,
         }
     }
@@ -210,7 +227,7 @@ impl GameState {
         let hidden = reg.hidden();
         let attack = reg.fighters as f32 * if hidden { 1.5 } else { 0.9 };
         let bite =
-            defenders as f32 * if hidden { 0.6 } else { 1.0 } * if walls { 1.25 } else { 1.0 };
+            defenders as f32 * if hidden { 0.6 } else { 1.0 } * if walls { 1.6 } else { 1.0 };
         let cap = |x: f32, max: i32| (x.round() as i32).min(max);
         let kills = |x: f32| cap(x, defenders).max(1);
         Odds {

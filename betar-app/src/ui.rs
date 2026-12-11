@@ -5,8 +5,8 @@ use crate::session::Session;
 use crate::terrain::{BUILD, region_pos};
 use crate::units::ColumnView;
 use betar_rules::{
-    Holder, MAX_EXPOSURE, MAX_SUPPORT, MAX_TUNNELS, MONTHS, ORDERS, Order, Outcome, Phase,
-    RegionId, TARGET, Why, find_chance, preview, reinforcements, rome,
+    Holder, MAX_EXPOSURE, MAX_SUPPORT, MAX_TUNNELS, MINT_COST, MONTHS, ORDERS, Order, Outcome,
+    Phase, RegionId, STARVING, TARGET, Why, find_chance, preview, reinforcements, rome,
 };
 use bevy::prelude::*;
 use bevy_egui::{
@@ -330,6 +330,13 @@ fn top_bar(mut contexts: EguiContexts, mut session: ResMut<Session>) {
                     ui.label(bold(s.arms.to_string(), 19.0))
                         .on_hover_text("Taken from fallen Romans. Recruits need them.");
                     ui.separator();
+                    ui.label("Silver");
+                    ui.label(bold(s.silver.to_string(), 19.0))
+                        .on_hover_text(format!(
+                            "Taken from fallen Romans, and overstruck as your own coins: \
+                         minting costs {MINT_COST}."
+                        ));
+                    ui.separator();
                     ui.label("Fighters");
                     ui.label(bold(s.fighters().to_string(), 19.0));
                     ui.separator();
@@ -398,7 +405,16 @@ fn region_panel(mut contexts: EguiContexts, mut session: ResMut<Session>) {
                                 ui.label(bold(reg.fighters.to_string(), 17.0).color(JUDEAN));
                                 ui.end_row();
                                 ui.label("Garrison");
-                                ui.label(bold(reg.garrison.to_string(), 17.0).color(ROMAN));
+                                ui.horizontal(|ui| {
+                                    ui.label(bold(reg.garrison.to_string(), 17.0).color(ROMAN));
+                                    if reg.cut && reg.garrison > 0 {
+                                        ui.label(
+                                            RichText::new(format!("cut off, starving -{STARVING}"))
+                                                .color(ROMAN),
+                                        )
+                                        .on_hover_text("An ambush cut its supply this month");
+                                    }
+                                });
                                 ui.end_row();
                                 ui.label("Exposure")
                                     .on_hover_text("How clearly the Romans see you here");
@@ -582,13 +598,16 @@ fn dialogs(mut contexts: EguiContexts, mut session: ResMut<Session>) {
                 bold(format!("Reach {TARGET} legitimacy before he does."), 19.0).color(JUDEAN),
             );
             ui.label(
-                "Storm a garrison to raise your banner there, then mint coins and hold on: every \
-                 free place adds legitimacy each month. Wiping out columns helps too.",
+                "Raise your banner where the garrison is gone, then mint coins and hold on: every \
+                 free place adds legitimacy each month. Only small garrisons can be stormed; \
+                 starve the rest by ambushing the columns on their roads. Victories are sung in \
+                 the villages, and dead Romans leave weapons and silver for coins.",
             );
             ui.label(
                 "But whatever you do in the open raises exposure, and Roman columns march on what \
-                 they can see. From hiding (exposure 0 or 1), your attacks hit half again as hard \
-                 and cost you less. Go to ground in time, or be ground down.",
+                 they can see. The red arrows show where they will march. From hiding (exposure 0 \
+                 or 1), an ambush is sure, hits half again as hard and costs you less. Go to \
+                 ground in time, or be ground down.",
             );
             ui.label(
                 "Fighters eat grain. Recruits need weapons, and weapons come from dead Romans.",
