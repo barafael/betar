@@ -1,0 +1,359 @@
+//! Wind and weather: the shader that moves things, and what drifts on the air.
+
+use crate::lowpoly::{Lp, hash};
+use crate::scene::Paint;
+use crate::terrain;
+use bevy::{
+    asset::{RenderAssetUsages, embedded_asset},
+    light::NotShadowCaster,
+    mesh::{Indices, PrimitiveTopology},
+    pbr::{ExtendedMaterial, MaterialExtension},
+    prelude::*,
+    render::render_resource::{AsBindGroup, ShaderType},
+    shader::ShaderRef,
+};
+
+/// A standard material that the wind blows on.
+pub type AirMaterial = ExtendedMaterial<StandardMaterial, Air>;
+
+/// What a material is, matching the constants in `air.wesl`.
+#[derive(Clone, Copy)]
+pub enum Kind {
+    Paint,
+    Water,
+    Cloud,
+    Mist,
+    Storm,
+    OldMap,
+    Smoke,
+}
+
+#[derive(Clone, ShaderType)]
+pub struct AirUniform {
+    kind: UVec4,
+    clouds: [Vec4; CLOUDS.len()],
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Clone)]
+pub struct Air {
+    #[uniform(100)]
+    data: AirUniform,
+}
+
+const SHADER: &str = "embedded://betar/shaders/air.wesl";
+
+impl MaterialExtension for Air {
+    fn vertex_shader() -> ShaderRef {
+        SHADER.into()
+    }
+    fn prepass_vertex_shader() -> ShaderRef {
+        SHADER.into()
+    }
+    fn fragment_shader() -> ShaderRef {
+        SHADER.into()
+    }
+}
+
+pub fn material(kind: Kind, base: StandardMaterial) -> AirMaterial {
+    ExtendedMaterial {
+        base,
+        extension: Air {
+            data: AirUniform {
+                kind: UVec4::splat(kind as u32),
+                clouds: CLOUDS,
+            },
+        },
+    }
+}
+
+/// Something see-through; a higher `bias` draws later.
+fn haze(kind: Kind, bias: f32) -> AirMaterial {
+    material(
+        kind,
+        StandardMaterial {
+            alpha_mode: AlphaMode::Blend,
+            depth_bias: bias,
+            ..default()
+        },
+    )
+}
+
+/// Where clouds start (xyz) and how big they are (w).
+const CLOUDS: [Vec4; 6] = [
+    Vec4::new(8.0, 14.0, -34.0, 6.5),
+    Vec4::new(38.0, 15.5, 22.0, 5.5),
+    Vec4::new(70.0, 13.5, -6.0, 5.0),
+    Vec4::new(98.0, 15.0, -58.0, 7.0),
+    Vec4::new(124.0, 14.5, 36.0, 6.0),
+    Vec4::new(150.0, 16.0, -22.0, 5.5),
+];
+
+/// The same path as in `air.wesl`.
+fn cloud_at(c: Vec4, time: f32) -> Vec3 {
+    let x = ((c.x + time * 0.9) / 170.0).fract() * 170.0 - 90.0;
+    Vec3::new(x, c.y, c.z)
+}
+
+pub struct AirPlugin;
+
+impl Plugin for AirPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "shaders/air.wesl");
+        app.add_plugins(MaterialPlugin::<AirMaterial>::default())
+            .add_systems(Startup, setup)
+            .add_systems(Update, (drift, fly, smoke));
+    }
+}
+
+#[derive(Component)]
+struct Cloud(Vec4);
+
+#[derive(Component)]
+struct Gull {
+    home: Vec3,
+    phase: f32,
+}
+
+#[derive(Component)]
+struct Smoke {
+    hearth: Vec3,
+    phase: f32,
+}
+
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<AirMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    paint: Res<Paint>,
+) {
+    let cloud = materials.add(haze(Kind::Cloud, 60.0));
+    for (n, c) in CLOUDS.into_iter().enumerate() {
+        commands.spawn((
+            Mesh3d(meshes.add(cloud_mesh(n as u32, c.w))),
+            MeshMaterial3d(cloud.clone()),
+            NotShadowCaster,
+            Cloud(c),
+            Transform::from_translation(cloud_at(c, 0.0)),
+        ));
+    }
+
+    // Banks of mist lie on the sea in layers.
+    let mist = materials.add(haze(Kind::Mist, 20.0));
+    let mist_mesh = meshes.add(mist_mesh());
+    for y in [0.35, 0.75, 1.2] {
+        commands.spawn((
+            Mesh3d(mist_mesh.clone()),
+            MeshMaterial3d(mist.clone()),
+            NotShadowCaster,
+            Transform::from_xyz(0.0, y, 0.0),
+        ));
+    }
+
+    // Beyond the edge: an old map under a sandstorm.
+    let image = Image::from_buffer(
+        include_bytes!("../../assets/map/theatrum-historicum.jpg"),
+        bevy::image::ImageType::Extension("jpg"),
+        bevy::image::CompressedImageFormats::NONE,
+        true,
+        bevy::image::ImageSampler::linear(),
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .expect("the old map is a valid image");
+    let old_map = materials.add(material(
+        Kind::OldMap,
+        StandardMaterial {
+            base_color_texture: Some(images.add(image)),
+            unlit: true,
+            ..default()
+        },
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(sheet(900.0, OLD_MAP))),
+        MeshMaterial3d(old_map),
+        NotShadowCaster,
+        Transform::from_xyz(0.0, 0.0, 0.0),
+    ));
+    let storm = materials.add(haze(Kind::Storm, 40.0));
+    let storm_mesh = meshes.add(sheet(700.0, OLD_MAP));
+    for y in [0.5, 3.0, 6.0, 10.0] {
+        commands.spawn((
+            Mesh3d(storm_mesh.clone()),
+            MeshMaterial3d(storm.clone()),
+            NotShadowCaster,
+            Transform::from_xyz(0.0, y, 0.0),
+        ));
+    }
+
+    let gull = meshes.add(gull_mesh());
+    for (f, (x, z)) in [
+        (-33.0, -15.0),
+        (-30.0, 12.0),
+        (-27.0, -50.0),
+        (31.0, 32.0),
+        (36.0, -74.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for i in 0..5 {
+            let k = (f * 10 + i) as u32;
+            commands.spawn((
+                Mesh3d(gull.clone()),
+                MeshMaterial3d(paint.0.clone()),
+                Transform::default(),
+                Gull {
+                    home: Vec3::new(x, 3.0 + 1.5 * hash(k), z),
+                    phase: 6.3 * hash(k + 50),
+                },
+            ));
+        }
+    }
+
+    let haze = materials.add(haze(Kind::Smoke, 30.0));
+    let puff = meshes.add(Sphere::new(1.0).mesh().ico(4).expect("few subdivisions"));
+    for (n, v) in terrain::villages().into_iter().enumerate().step_by(2) {
+        for i in 0..6 {
+            commands.spawn((
+                Mesh3d(puff.clone()),
+                MeshMaterial3d(haze.clone()),
+                NotShadowCaster,
+                Transform::from_scale(Vec3::ZERO),
+                Smoke {
+                    hearth: terrain::ground(v.x, v.y) + Vec3::Y * 0.3,
+                    phase: i as f32 / 6.0 + 0.13 * n as f32,
+                },
+            ));
+        }
+    }
+}
+
+/// A heap of soft lobes with a flat belly.
+fn cloud_mesh(seed: u32, size: f32) -> Mesh {
+    let mut l = Lp::default();
+    l.grain = 0.0;
+    for i in 0..9 {
+        let h = |k: u32| hash(seed * 97 + i * 11 + k) - 0.5;
+        let at = Vec3::new(h(0) * 2.2, 0.0, h(1) * 1.1) * size;
+        // Smaller toward the rim.
+        let r = size * (0.62 - 0.25 * at.length() / size) * (1.0 + 0.3 * h(2));
+        l.blob(
+            at + Vec3::Y * r * 0.25,
+            Vec3::new(r * 1.25, r * 0.5, r),
+            [1.0; 3],
+            seed * 9 + i,
+        );
+    }
+    l.build()
+}
+
+/// A wide level sheet; `corners` of the old map, in world x and z, get its uv 0..1.
+fn sheet(half: f32, [x0, z0, x1, z1]: [f32; 4]) -> Mesh {
+    let corners = [(-half, -half), (-half, half), (half, half), (half, -half)];
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(
+        Mesh::ATTRIBUTE_POSITION,
+        corners.map(|(x, z)| [x, 0.0, z]).to_vec(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4])
+    .with_inserted_attribute(
+        Mesh::ATTRIBUTE_UV_0,
+        corners
+            .map(|(x, z)| [(x - x0) / (x1 - x0), (z - z0) / (z1 - z0)])
+            .to_vec(),
+    )
+    .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]))
+}
+
+/// Where the engraving's west, north, east and south sides lie. Its Judea sits
+/// under ours, at a far smaller scale.
+const OLD_MAP: [f32; 4] = [-272.0, -187.0, 268.0, 159.0];
+
+/// Strips along the coast whose uv.x is the distance offshore.
+fn mist_mesh() -> Mesh {
+    const OUT: [f32; 5] = [-1.0, 5.0, 15.0, 30.0, 48.0];
+    let (mut pos, mut uv, mut idx) = (vec![], vec![], vec![]);
+    let rows = 60u32;
+    for j in 0..=rows {
+        let z = -112.0 + 180.0 * j as f32 / rows as f32;
+        for d in OUT {
+            pos.push([terrain::coast(z) - d, 0.0, z]);
+            uv.push([d, 0.0]);
+        }
+    }
+    let w = OUT.len() as u32;
+    for j in 0..rows {
+        for i in 0..w - 1 {
+            let a = j * w + i;
+            idx.extend([a, a + 1, a + w, a + 1, a + w + 1, a + w]);
+        }
+    }
+    let n = vec![[0.0, 1.0, 0.0]; pos.len()];
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, n)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+    .with_inserted_indices(Indices::U32(idx))
+}
+
+fn gull_mesh() -> Mesh {
+    let mut l = Lp::default();
+    let white = [0.97, 0.97, 0.95];
+    let v = Vec3::new;
+    l.blob(Vec3::ZERO, v(0.035, 0.012, 0.10), white, 1);
+    for s in [-1.0, 1.0] {
+        l.leaf(
+            v(0.0, 0.01, -0.06),
+            v(0.0, 0.01, 0.06),
+            v(0.15 * s, 0.06, 0.02),
+            white,
+        );
+        l.leaf(
+            v(0.15 * s, 0.06, 0.02),
+            v(0.07 * s, 0.03, -0.05),
+            v(0.30 * s, 0.03, -0.06),
+            white,
+        );
+    }
+    l.build()
+}
+
+fn drift(time: Res<Time>, mut clouds: Query<(&Cloud, &mut Transform)>) {
+    for (c, mut tf) in &mut clouds {
+        tf.translation = cloud_at(c.0, time.elapsed_secs_wrapped());
+    }
+}
+
+/// Gulls wheel around, flapping now and then.
+fn fly(time: Res<Time>, mut gulls: Query<(&Gull, &mut Transform)>) {
+    let t = time.elapsed_secs();
+    for (g, mut tf) in &mut gulls {
+        let a = g.phase + t * (0.35 + 0.03 * g.phase);
+        let r = 2.0 + 0.4 * g.phase;
+        let (sin, cos) = a.sin_cos();
+        tf.translation = g.home
+            + Vec3::new(
+                cos * r * 1.3 + (t * 0.11 + g.phase).sin() * 2.0,
+                0.4 * (t * 0.7 + g.phase).sin(),
+                sin * r,
+            );
+        tf.rotation = Quat::from_rotation_y(-a) * Quat::from_rotation_z(0.35);
+        let flap = (t * 0.5 + g.phase).sin().max(0.0);
+        tf.scale = Vec3::new(1.0, 1.0 + 3.0 * flap * (t * 9.0 + g.phase).sin(), 1.0);
+    }
+}
+
+/// Hearth smoke rises, spreads and leans with the wind.
+fn smoke(time: Res<Time>, mut puffs: Query<(&Smoke, &mut Transform)>) {
+    for (s, mut tf) in &mut puffs {
+        let t = (time.elapsed_secs() * 0.13 + s.phase).fract();
+        tf.translation = s.hearth + Vec3::new(1.5 * t * t, 2.4 * t, 0.5 * t * t);
+        tf.scale = Vec3::splat((0.07 + 0.36 * t) * (1.0 - t * t * t));
+    }
+}

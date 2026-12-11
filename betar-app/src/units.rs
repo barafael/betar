@@ -1,0 +1,402 @@
+//! Fighters, legionaries, banners and the dust of battle.
+
+use crate::lowpoly::{Lp, Rgb, hash};
+use crate::scene::Paint;
+use crate::session::Session;
+use crate::terrain::{BUILD, ground, region_pos};
+use betar_rules::{ColumnId, RegionId};
+use bevy::prelude::*;
+
+pub struct UnitsPlugin;
+
+impl Plugin for UnitsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(PreStartup, load).add_systems(
+            Update,
+            (sync_regions, sync_columns, march, flutter, dust, float_dust),
+        );
+    }
+}
+
+#[derive(Resource)]
+struct Figures {
+    legionary: Handle<Mesh>,
+    rebel: Handle<Mesh>,
+    standard: Handle<Mesh>,
+    tunnel: Handle<Mesh>,
+    flag_roman: Handle<Mesh>,
+    flag_rebel: Handle<Mesh>,
+    puff: Handle<Mesh>,
+}
+
+const SKIN: Rgb = [0.72, 0.50, 0.35];
+const RED: Rgb = [0.74, 0.13, 0.10];
+const IRON: Rgb = [0.62, 0.64, 0.68];
+const GOLD: Rgb = [0.95, 0.75, 0.25];
+const BLUE: Rgb = [0.15, 0.30, 0.66];
+const WHITE: Rgb = [0.96, 0.94, 0.88];
+const SHAFT: Rgb = [0.40, 0.28, 0.17];
+
+fn v(x: f32, y: f32, z: f32) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+
+/// Figures are drawn larger than life next to the buildings.
+const SCALE: f32 = 1.05;
+
+/// Figures face +z.
+fn legionary() -> Mesh {
+    let mut l = Lp::default();
+    for x in [-0.035, 0.035] {
+        l.cuboid(v(x, 0., 0.), v(0.04, 0.12, 0.045), SKIN);
+    }
+    l.frustum(v(0., 0.1, 0.), 0.1, 0.075, 0.12, RED);
+    l.frustum(v(0., 0.2, 0.), 0.08, 0.085, 0.13, IRON);
+    l.blob(v(0., 0.365, 0.), Vec3::splat(0.05), SKIN, 1);
+    l.frustum(v(0., 0.375, 0.), 0.06, 0.03, 0.06, IRON);
+    l.cuboid(v(0., 0.425, 0.), v(0.02, 0.045, 0.11), RED);
+    l.cuboid(v(-0.06, 0.1, 0.1), v(0.14, 0.24, 0.025), RED);
+    l.cuboid(v(-0.06, 0.2, 0.115), v(0.04, 0.04, 0.02), GOLD);
+    l.frustum(v(0.1, 0.05, 0.04), 0.009, 0.005, 0.5, SHAFT);
+    l.build()
+}
+
+fn rebel() -> Mesh {
+    let mut l = Lp::default();
+    l.frustum(v(0., 0., 0.), 0.1, 0.07, 0.32, WHITE);
+    l.cuboid(v(0., 0.17, 0.), v(0.17, 0.035, 0.15), BLUE);
+    l.cuboid(v(0.05, 0.2, -0.02), v(0.06, 0.13, 0.16), BLUE);
+    l.frustum(v(0., 0.32, 0.), 0.045, 0.045, 0.06, SKIN);
+    l.frustum(v(0., 0.36, 0.), 0.055, 0.035, 0.04, BLUE);
+    l.cuboid(v(0., 0.315, 0.035), v(0.05, 0.04, 0.03), [0.25, 0.16, 0.1]);
+    l.frustum(v(0.11, 0.0, 0.03), 0.01, 0.008, 0.46, SHAFT);
+    l.frustum(v(0.11, 0.46, 0.03), 0.022, 0.0, 0.07, IRON);
+    l.at(
+        Transform::from_xyz(-0.09, 0.2, 0.07).with_rotation(Quat::from_rotation_x(1.57)),
+        |l| l.frustum(Vec3::ZERO, 0.075, 0.06, 0.02, [0.60, 0.42, 0.24]),
+    );
+    l.build()
+}
+
+fn standard() -> Mesh {
+    let mut l = Lp::default();
+    l.frustum(Vec3::ZERO, 0.02, 0.015, 0.95, SHAFT);
+    l.cuboid(v(0., 0.82, 0.), v(0.3, 0.02, 0.02), GOLD);
+    l.cuboid(v(0., 0.56, 0.), v(0.26, 0.26, 0.015), RED);
+    l.blob(v(0., 1.0, 0.), v(0.06, 0.06, 0.04), GOLD, 1);
+    l.leaf(v(0., 0.97, 0.), v(0.16, 1.1, 0.), v(0.04, 1.04, 0.), GOLD);
+    l.leaf(v(0., 0.97, 0.), v(-0.16, 1.1, 0.), v(-0.04, 1.04, 0.), GOLD);
+    l.build()
+}
+
+fn tunnel() -> Mesh {
+    let mut l = Lp::default();
+    l.blob(v(0., 0.0, -0.1), v(0.55, 0.35, 0.35), [0.80, 0.68, 0.48], 4);
+    l.cuboid(v(0., 0., 0.2), v(0.28, 0.24, 0.12), [0.10, 0.07, 0.05]);
+    l.cuboid(v(0., 0.24, 0.2), v(0.38, 0.06, 0.16), SHAFT);
+    l.build()
+}
+
+/// A pole with a cloth streaming toward +x.
+fn flag(cloth: Rgb, badge: Rgb) -> Mesh {
+    let mut l = Lp::default();
+    l.frustum(Vec3::ZERO, 0.035, 0.025, 2.1, SHAFT);
+    l.blob(v(0., 2.12, 0.), Vec3::splat(0.06), GOLD, 2);
+    let wave = |x: f32, y: f32| v(x, 1.42 + 0.6 * y, 0.07 * (x * 8.5).sin());
+    let side = Vec3::Z * 50.0;
+    l.swaying(Vec3::X * 0.3, |l| {
+        l.cloth((14, 1), side, cloth, |s, t| wave(0.72 * s, t));
+        l.cloth((4, 1), side, badge, |s, t| wave(0.72 + 0.18 * s, t));
+    });
+    l.build()
+}
+
+fn load(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
+    let mut puff = Lp::default();
+    puff.blob(Vec3::ZERO, Vec3::splat(0.25), [0.80, 0.70, 0.54], 3);
+    commands.insert_resource(Figures {
+        legionary: meshes.add(legionary()),
+        rebel: meshes.add(rebel()),
+        standard: meshes.add(standard()),
+        tunnel: meshes.add(tunnel()),
+        flag_roman: meshes.add(flag(RED, GOLD)),
+        flag_rebel: meshes.add(flag(WHITE, BLUE)),
+        puff: meshes.add(puff.build()),
+    });
+}
+
+/// Offsets from a region's center.
+fn rebel_spot(r: RegionId) -> Vec2 {
+    if r == RegionId::EinGedi {
+        Vec2::new(-2.6, 2.3)
+    } else {
+        Vec2::new(-1.3, 3.0)
+    }
+}
+
+fn column_spot(r: RegionId) -> Vec2 {
+    if r == RegionId::EinGedi {
+        Vec2::new(-0.2, 3.2)
+    } else {
+        Vec2::new(1.8, 2.9)
+    }
+}
+
+fn garrison_spot(r: RegionId) -> Vec2 {
+    match r {
+        RegionId::EinGedi => Vec2::new(1.5, 0.9),
+        _ => Vec2::new(2.85, 0.6),
+    }
+}
+
+fn flag_spot(r: RegionId) -> Vec2 {
+    match r {
+        RegionId::EinGedi => Vec2::new(0.7, 2.1),
+        RegionId::Shephelah => Vec2::new(0.2, 1.6),
+        _ => Vec2::new(0.4, 2.7),
+    }
+}
+
+fn on_ground(r: RegionId, offset: Vec2) -> Vec3 {
+    let p = region_pos(r).xz() + offset * BUILD;
+    ground(p.x, p.y)
+}
+
+#[derive(Component)]
+struct OfRegion(RegionId);
+
+#[derive(Component)]
+struct Flag;
+
+/// What a region looked like when its figures were last built.
+type Look = (i32, bool, i32, bool);
+
+fn sync_regions(
+    session: Res<Session>,
+    mut commands: Commands,
+    figures: Res<Figures>,
+    paint: Res<Paint>,
+    old: Query<(Entity, &OfRegion)>,
+    mut looks: Local<[Option<Look>; RegionId::COUNT]>,
+) {
+    if !session.is_changed() {
+        return;
+    }
+    for r in RegionId::ALL {
+        let reg = session.state.region(r);
+        let look = (reg.fighters, reg.hidden(), reg.garrison, reg.free);
+        if looks[r.idx()] == Some(look) {
+            continue;
+        }
+        looks[r.idx()] = Some(look);
+        for (e, of) in &old {
+            if of.0 == r {
+                commands.entity(e).despawn();
+            }
+        }
+        let mut place = |mesh: &Handle<Mesh>, p: Vec3, yaw: f32| {
+            commands
+                .spawn((
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(paint.0.clone()),
+                    Transform::from_translation(p)
+                        .with_rotation(Quat::from_rotation_y(yaw))
+                        .with_scale(Vec3::splat(SCALE)),
+                    OfRegion(r),
+                ))
+                .id()
+        };
+        if reg.fighters > 0 && reg.hidden() {
+            place(
+                &figures.tunnel,
+                on_ground(r, rebel_spot(r) - Vec2::Y * 0.2),
+                0.0,
+            );
+        }
+        for i in 0..reg.fighters.min(14) as u32 {
+            let k = r.idx() as u32 * 100 + i;
+            let (a, b) = (hash(k), hash(k + 7));
+            // Hidden fighters peer out of the ground around a tunnel mouth.
+            let o = Vec2::new(
+                (i % 5) as f32 * 0.36 - 0.7 + a * 0.12,
+                (i / 5) as f32 * 0.38 + 0.35 + b * 0.12,
+            );
+            let sink = if reg.hidden() { 0.27 } else { 0.0 };
+            place(
+                &figures.rebel,
+                on_ground(r, rebel_spot(r) + o) - Vec3::Y * sink,
+                a - 0.5,
+            );
+        }
+        for i in 0..reg.garrison.min(12) {
+            let o = Vec2::new((i % 2) as f32 * 0.28, (i / 2) as f32 * 0.27 - 0.7);
+            place(&figures.legionary, on_ground(r, garrison_spot(r) + o), 0.9);
+        }
+        let flag = if reg.free {
+            Some(&figures.flag_rebel)
+        } else if reg.garrison > 0 {
+            Some(&figures.flag_roman)
+        } else {
+            None
+        };
+        if let Some(mesh) = flag {
+            let e = place(mesh, on_ground(r, flag_spot(r)), 0.0);
+            let p = on_ground(r, flag_spot(r));
+            let t = Transform::from_translation(p).with_scale(Vec3::splat(0.68));
+            commands.entity(e).insert((Flag, t));
+        }
+    }
+}
+
+#[derive(Component)]
+pub struct ColumnView {
+    pub id: ColumnId,
+    strength: i32,
+    goal: Vec2,
+}
+
+fn sync_columns(
+    session: Res<Session>,
+    mut commands: Commands,
+    figures: Res<Figures>,
+    paint: Res<Paint>,
+    mut views: Query<(Entity, &mut ColumnView)>,
+) {
+    if !session.is_changed() {
+        return;
+    }
+    let columns = &session.state.columns;
+    for (e, view) in &views {
+        // A lost column, or a changed one, whose figures are rebuilt below.
+        if columns.iter().all(|c| c.id != view.id) {
+            commands.entity(e).despawn();
+        }
+    }
+    for (i, c) in columns.iter().enumerate() {
+        let before = columns[..i].iter().filter(|o| o.at == c.at).count() as f32;
+        let goal =
+            region_pos(c.at).xz() + BUILD * (column_spot(c.at) + Vec2::new(0.75, -0.95) * before);
+        let e = match views.iter_mut().find(|(_, w)| w.id == c.id) {
+            Some((e, mut w)) => {
+                w.goal = goal;
+                if w.strength == c.strength {
+                    continue;
+                }
+                w.strength = c.strength;
+                commands.entity(e).despawn_children();
+                e
+            }
+            None => commands
+                .spawn((
+                    ColumnView {
+                        id: c.id,
+                        strength: c.strength,
+                        goal,
+                    },
+                    Transform::from_translation(ground(goal.x, goal.y))
+                        .with_scale(Vec3::splat(SCALE)),
+                    Visibility::default(),
+                ))
+                .id(),
+        };
+        commands.entity(e).with_children(|p| {
+            let mut add = |mesh: &Handle<Mesh>, x: f32, z: f32| {
+                p.spawn((
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(paint.0.clone()),
+                    Transform::from_xyz(x, 0.0, z),
+                ));
+            };
+            add(&figures.standard, 0.0, 0.3);
+            for k in 0..c.strength.min(15) {
+                add(
+                    &figures.legionary,
+                    (k % 3) as f32 * 0.25 - 0.25,
+                    -0.27 * (k / 3) as f32,
+                );
+            }
+        });
+    }
+}
+
+fn march(time: Res<Time>, mut views: Query<(&ColumnView, &mut Transform)>) {
+    for (view, mut tf) in &mut views {
+        let here = tf.translation.xz();
+        let way = view.goal - here;
+        if way.length() < 0.02 {
+            continue;
+        }
+        // Brisk, but never longer than it takes to read what happened.
+        let speed = (way.length() * 1.6).clamp(1.5, 24.0);
+        let next = here + way.clamp_length_max(speed * time.delta_secs());
+        tf.translation = ground(next.x, next.y) + Vec3::Y * 0.02;
+        tf.translation.y += 0.03 * (time.elapsed_secs() * 14.0).sin().abs();
+        let face = Quat::from_rotation_y(way.x.atan2(way.y));
+        tf.rotation = tf
+            .rotation
+            .slerp(face, 1.0 - (-time.delta_secs() * 8.0).exp());
+    }
+}
+
+fn flutter(time: Res<Time>, mut flags: Query<&mut Transform, With<Flag>>) {
+    for mut tf in &mut flags {
+        let t = time.elapsed_secs() * 2.0 + tf.translation.x;
+        tf.rotation = Quat::from_rotation_y(-0.4 + 0.18 * t.sin());
+    }
+}
+
+#[derive(Component)]
+struct Puff {
+    age: f32,
+    drift: Vec3,
+}
+
+/// Raise dust wherever fighting just broke out.
+fn dust(
+    session: Res<Session>,
+    mut commands: Commands,
+    figures: Res<Figures>,
+    paint: Res<Paint>,
+    mut seen: Local<usize>,
+) {
+    let clashes = &session.state.clashes;
+    if clashes.len() < *seen {
+        *seen = 0; // a new game
+    }
+    for (n, &r) in clashes.iter().enumerate().skip(*seen) {
+        let base = on_ground(r, Vec2::new(0.3, 3.0));
+        for i in 0..26u32 {
+            let h = |k: u32| hash(n as u32 * 997 + i * 13 + k) - 0.5;
+            commands.spawn((
+                Mesh3d(figures.puff.clone()),
+                MeshMaterial3d(paint.0.clone()),
+                Transform::from_translation(base + v(h(0) * 3.2, 0.1, h(1) * 1.5)),
+                Puff {
+                    age: -0.6 * (h(5) + 0.5),
+                    drift: v(h(2), 0.6 + 0.5 * h(3), h(4)),
+                },
+            ));
+        }
+    }
+    *seen = clashes.len();
+}
+
+fn float_dust(
+    time: Res<Time>,
+    mut commands: Commands,
+    mut puffs: Query<(Entity, &mut Puff, &mut Transform)>,
+) {
+    const LIFE: f32 = 1.5;
+    for (e, mut puff, mut tf) in &mut puffs {
+        puff.age += time.delta_secs();
+        if puff.age > LIFE {
+            commands.entity(e).despawn();
+            continue;
+        }
+        let t = (puff.age / LIFE).max(0.0);
+        if t > 0.0 {
+            tf.translation += puff.drift * time.delta_secs();
+        }
+        tf.scale = Vec3::splat((t * std::f32::consts::PI).sin().max(0.0) * 1.3);
+    }
+}

@@ -1,0 +1,569 @@
+//! The land of Judea, squeezed: the Mediterranean in the west (-x), green
+//! plains, the hill country, and the desert falling to the Dead Sea in the east.
+
+use crate::lowpoly::{Lp, Rgb, hash};
+use betar_rules::{ROADS, RegionId};
+use bevy::{platform::collections::HashMap, prelude::*};
+
+const STEP: f32 = 0.4;
+const X: (f32, f32) = (-48.0, 88.0);
+const Z: (f32, f32) = (-112.0, 72.0);
+/// How large buildings stand on the map.
+pub const BUILD: f32 = 0.8;
+pub const DEAD_SEA_LEVEL: f32 = -0.6;
+
+pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn noise(x: f32, z: f32) -> f32 {
+    // Turned askew, so that its grid never lines up with the map.
+    let (x, z) = (x * 0.80 + z * 0.60, z * 0.80 - x * 0.60);
+    let (fx, fz) = (x.floor(), z.floor());
+    let at = |i: f32, j: f32| {
+        hash((i as i32 as u32).wrapping_mul(7919) ^ (j as i32 as u32).wrapping_mul(104_729))
+    };
+    // Quintic, so that no crease shows where cells meet.
+    let ease = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let (u, v) = (ease(x - fx), ease(z - fz));
+    let top = at(fx, fz) * (1.0 - u) + at(fx + 1.0, fz) * u;
+    let bot = at(fx, fz + 1.0) * (1.0 - u) + at(fx + 1.0, fz + 1.0) * u;
+    top * (1.0 - v) + bot * v
+}
+
+pub fn coast(z: f32) -> f32 {
+    let s = z / 2.0;
+    // Bays and headlands, but leave the harbor of Caesarea where it is.
+    let wild = smooth(2.5, 8.0, (s + 10.0).abs());
+    let bays = 1.4 * (s * 0.23 + 0.4).sin()
+        + 0.8 * (s * 0.51 + 2.0).sin()
+        + 2.2 * (noise(s * 0.33, 11.0) - 0.5)
+        + 0.9 * (noise(s * 0.8, 17.0) - 0.5);
+    2.0 * (-14.3 - (s + 10.0) * 0.03 + wild * bays) + 0.5 * wild * (noise(z, 5.0) - 0.5)
+}
+
+/// Below 1 inside the Dead Sea.
+pub fn dead_sea(x: f32, z: f32) -> f32 {
+    // Leave dry ground around Ein Gedi.
+    let from = region_pos(RegionId::EinGedi).xz().distance(Vec2::new(x, z));
+    let oasis = (-(from / 3.2).powi(2)).exp();
+    let wobble = 0.7 * (noise(x * 0.14 + 5.0, z * 0.14) - 0.5)
+        + 0.25 * (noise(x * 0.4, z * 0.4) - 0.5)
+        + 0.06 * (noise(x, z) - 0.5);
+    // The Lisan, a tongue of land from the east.
+    let lisan = (-((x - 43.0) / 4.8).powi(2) - ((z - 26.0) / 3.4).powi(2)).exp();
+    (((x - 35.6) / 8.4).powi(2) + ((z - 18.0) / 22.0).powi(2)).sqrt()
+        + wobble
+        + 0.75 * lisan
+        + 0.35 * oasis
+}
+
+/// The middle of the Sea of Galilee.
+pub fn galilee_pos() -> Vec2 {
+    Vec2::new(jordan(-76.0), -76.0)
+}
+
+/// Below 1 inside the Sea of Galilee.
+fn galilee(x: f32, z: f32) -> f32 {
+    let c = galilee_pos();
+    let wobble = 0.5 * (noise(x * 0.25, z * 0.25 + 40.0) - 0.5);
+    (((x - c.x) / 5.0).powi(2) + ((z - c.y) / 7.5).powi(2)).sqrt() + wobble
+}
+
+/// Where the Jordan runs, from the Sea of Galilee to the Dead Sea.
+pub fn jordan(z: f32) -> f32 {
+    let wild = smooth(0.0, -10.0, z);
+    35.6 + wild * (3.2 * (z * 0.11).sin() + 1.1 * (z * 0.475 + 1.0).sin() + 0.6 * (z * 1.05).sin())
+}
+
+const JORDAN_MOUTH: f32 = -5.2;
+const JORDAN_SOURCE: f32 = -70.0;
+
+pub fn jordan_level(z: f32) -> f32 {
+    DEAD_SEA_LEVEL + 0.75 * smooth(JORDAN_MOUTH, -20.0, z)
+}
+
+fn near_jordan(x: f32, z: f32) -> f32 {
+    if z < JORDAN_SOURCE || z > JORDAN_MOUTH + 1.0 {
+        f32::MAX
+    } else {
+        (x - jordan(z)).abs()
+    }
+}
+
+/// How far the land's north-south bands wander from their straight course.
+fn wander(x: f32, z: f32) -> f32 {
+    12.0 * (noise(x * 0.06 + 7.0, z * 0.08) - 0.5)
+        + 5.0 * (noise(x * 0.2, z * 0.2 + 31.0) - 0.5)
+        + 1.5 * (noise(x * 0.6, z * 0.6 + 3.0) - 0.5)
+}
+
+/// The middle of the aqueduct that follows the coast north from Caesarea.
+pub fn aqueduct(z: f32) -> f32 {
+    let t = smooth(-22.0, -34.0, z);
+    // Cut across the smaller bays.
+    let bend = (-4..=4).map(|k| coast(z + 2.0 * k as f32)).sum::<f32>() / 9.0 + 4.0;
+    -26.9 * (1.0 - t) + bend * t
+}
+
+/// Center and ground height of a region.
+pub fn region_pos(r: RegionId) -> Vec3 {
+    match r {
+        RegionId::Caesarea => Vec3::new(-26.4, 0.35, -20.0),
+        RegionId::Shephelah => Vec3::new(-14.0, 0.55, 11.0),
+        RegionId::Betar => Vec3::new(-1.0, 1.5, 4.0),
+        RegionId::Jerusalem => Vec3::new(8.0, 2.1, -11.0),
+        RegionId::Herodium => Vec3::new(11.0, 1.3, 15.0),
+        RegionId::EinGedi => Vec3::new(24.6, 0.1, 26.0),
+    }
+}
+
+const JERICHO: Vec2 = Vec2::new(29.0, -14.0);
+
+/// Towns and villages that are only scenery.
+pub fn villages() -> [Vec2; 16] {
+    let shore = |z: f32, inland: f32| Vec2::new(coast(z) + inland, z);
+    [
+        JERICHO,
+        shore(-3.0, 2.6),                     // Joppa
+        shore(22.0, 4.5),                     // Azotus
+        shore(37.0, 3.0),                     // Ascalon
+        shore(-52.0, 3.5),                    // Dora
+        Vec2::new(-16.0, -6.0),               // Lydda
+        Vec2::new(-5.5, -9.0),                // Emmaus
+        Vec2::new(4.0, -21.0),                // Gophna
+        Vec2::new(1.0, -35.0),                // Neapolis
+        Vec2::new(-6.0, -46.0),               // Samaria
+        Vec2::new(27.0, -50.0),               // Scythopolis
+        Vec2::new(6.0, -66.0),                // Nazareth
+        galilee_pos() + Vec2::new(-7.5, 0.0), // Tiberias
+        Vec2::new(4.0, 25.0),                 // Hebron
+        Vec2::new(-4.0, 44.0),                // Beersheba
+        Vec2::new(-11.0, 24.0),               // Beth Guvrin
+    ]
+}
+
+/// Distance inside the edge of the world, below 0 beyond it. The sandstorm in
+/// `air.wesl` has covered everything by the time this reaches 0.
+pub fn inside(x: f32, z: f32) -> f32 {
+    let (a, b) = ((x + 5.0) / 88.0, (z + 20.0) / 86.0);
+    (1.0 - (a.powi(4) + b.powi(4)).powf(0.25)) * 87.0
+}
+
+/// The land levels out under the sandstorm, so that no slope shows its edge.
+fn raw_height(x: f32, z: f32) -> f32 {
+    let h = open_height(x, z);
+    h.min(0.1) + (h - h.min(0.1)) * smooth(2.0, 26.0, inside(x, z))
+}
+
+fn open_height(x: f32, z: f32) -> f32 {
+    let d = x - coast(z);
+    if d < 0.0 {
+        return (d * 0.35).max(-1.6);
+    }
+    let plain = 0.4 + 0.15 * noise(x * 0.4, z * 0.4);
+    let w = x + wander(x, z);
+    let ridge = smooth(-12.0, 2.0, w) * (1.0 - smooth(12.0, 24.0, w));
+    let hills = ridge
+        * (0.5
+            + 2.2 * noise(x * 0.2, z * 0.2)
+            + 1.5 * noise(x * 0.4, z * 0.4)
+            + 0.4 * noise(x * 0.9, z * 0.9));
+    let moab = smooth(42.0, 54.0, w) * (3.0 + 3.5 * noise(x * 0.17, z * 0.17));
+    // The slopes of Hermon close off the north.
+    let hermon = smooth(-88.0, -106.0, z) * (4.0 + 7.0 * noise(x * 0.1, z * 0.1));
+    let mut h = plain + hills + hermon + moab
+        - 0.45 * smooth(18.0, 26.0, w) * (1.0 - smooth(42.0, 50.0, w));
+    for r in RegionId::ALL {
+        let c = region_pos(r);
+        let k = 1.0 - smooth(2.2, 4.6, c.xz().distance(Vec2::new(x, z)));
+        h += (c.y - h) * k;
+    }
+    if z < JORDAN_SOURCE + 20.0 {
+        // Banks high enough to hold the Sea of Galilee.
+        let g = galilee(x, z);
+        h += (h.max(0.4) - h) * (1.0 - smooth(1.8, 3.0, g));
+        h += (-0.7 - h) * (1.0 - smooth(0.8, 1.2, g));
+    }
+    let off = near_jordan(x, z);
+    if off < 4.0 {
+        let bed = jordan_level(z) + 0.12 - 0.5 * (1.0 - smooth(0.3, 1.0, off));
+        h = h.min(h + (bed - h) * (1.0 - smooth(0.9, 4.0, off)));
+    }
+    let s = dead_sea(x, z);
+    h += (-1.5 - h) * (1.0 - smooth(0.85, 1.1, s));
+    // Rise from the sea without a step.
+    h * smooth(-0.1, 1.2, d)
+}
+
+/// Height of the ground, exactly as drawn.
+pub fn height(x: f32, z: f32) -> f32 {
+    let (gx, gz) = ((x / STEP).floor() * STEP, (z / STEP).floor() * STEP);
+    let (u, v) = ((x - gx) / STEP, (z - gz) / STEP);
+    let h = |i: f32, j: f32| raw_height(gx + i * STEP, gz + j * STEP);
+    if u + v <= 1.0 {
+        h(0., 0.) * (1.0 - u - v) + h(1., 0.) * u + h(0., 1.) * v
+    } else {
+        h(1., 1.) * (u + v - 1.0) + h(0., 1.) * (1.0 - u) + h(1., 0.) * (1.0 - v)
+    }
+}
+
+pub fn ground(x: f32, z: f32) -> Vec3 {
+    Vec3::new(x, height(x, z), z)
+}
+
+/// How green the land is, 0..1.
+pub fn lushness(x: f32, z: f32) -> f32 {
+    let d = x - coast(z);
+    let patch = 0.6 * noise(x * 0.3 + 40.0, z * 0.3) + 0.4 * noise(x * 0.7, z * 0.7);
+    let w = x + wander(x, z) + 4.0 * (patch - 0.5);
+    let north = smooth(-22.0, -60.0, z);
+    let plain = smooth(0.8, 2.4, d) * (1.0 - smooth(-11.0, 3.0, w));
+    let bank = 2.0 + 4.0 * noise(z * 0.15, 21.0);
+    let jordan = (1.0 - near_jordan(x, z) / bank).max(0.0)
+        * (1.0 - smooth(-10.0, -3.0, z + 8.0 * (patch - 0.5)));
+    let lake = if z < -55.0 {
+        1.0 - smooth(1.1, 2.4, galilee(x, z))
+    } else {
+        0.0
+    };
+    let ragged = 0.65 + 0.8 * noise(x * 0.5 + 90.0, z * 0.5);
+    let near = |c: Vec2, rad: f32| {
+        let rad = rad * ragged;
+        1.0 - smooth(rad * 0.5, rad, c.distance(Vec2::new(x, z)))
+    };
+    let springs = near(region_pos(RegionId::EinGedi).xz(), 3.6)
+        .max(near(region_pos(RegionId::Betar).xz(), 5.0) * 0.8)
+        .max(near(JERICHO, 5.0))
+        .max(lake * 0.9);
+    // The hills grow greener toward Galilee.
+    let hills = (0.5 + 0.4 * north)
+        * smooth(0.55 - 0.3 * north, 0.85 - 0.3 * north, patch)
+        * (1.0 - smooth(6.0 + 10.0 * north, 18.0 + 10.0 * north, w));
+    (plain * (0.55 + 0.6 * patch))
+        .max(jordan * 1.6)
+        .max(springs)
+        .max(hills)
+        .min(1.0)
+}
+
+fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+const SEABED: Rgb = [0.72, 0.70, 0.50];
+const BEACH: Rgb = [0.96, 0.87, 0.63];
+const DESERT: Rgb = [0.93, 0.75, 0.40];
+const OCHRE: Rgb = [0.83, 0.61, 0.31];
+const ROCK: Rgb = [0.70, 0.55, 0.40];
+const GRASS: Rgb = [0.56, 0.68, 0.28];
+const LUSH: Rgb = [0.33, 0.56, 0.22];
+
+fn color(p: Vec3, steep: f32) -> Rgb {
+    let d = p.x - coast(p.z);
+    let salt = 1.0 - {
+        let rim = 1.04 + 0.16 * noise(p.x * 0.6, p.z * 0.6 + 50.0);
+        smooth(rim, rim + 0.12, dead_sea(p.x, p.z))
+    };
+    let dry = mix(DESERT, OCHRE, {
+        let (x, z) = (p.x, p.z);
+        0.65 * noise(x * 0.2, z * 0.2 + 9.0) + 0.35 * noise(x * 0.6 + 33.0, z * 0.6)
+    });
+    let g = lushness(p.x, p.z);
+    let green = mix(GRASS, LUSH, smooth(0.5, 0.95, g));
+    let land = mix(dry, green, smooth(0.15, 0.55, g));
+    let land = mix(land, ROCK, smooth(0.45, 1.5, steep));
+    let land = mix(land, [0.95, 0.92, 0.84], salt);
+    mix(
+        SEABED,
+        mix(BEACH, land, smooth(0.5, 1.5, d)),
+        smooth(-0.8, 0.1, d),
+    )
+}
+
+pub fn mesh() -> Mesh {
+    let mut lp = Lp::default();
+    let (nx, nz) = (((X.1 - X.0) / STEP) as u32, ((Z.1 - Z.0) / STEP) as u32);
+    let at = |i: u32, j: u32| (X.0 + i as f32 * STEP, Z.0 + j as f32 * STEP);
+    let heights: Vec<f32> = (0..=nx)
+        .flat_map(|i| (0..=nz).map(move |j| at(i, j)))
+        .map(|(x, z)| raw_height(x, z))
+        .collect();
+    let h = |i: u32, j: u32| heights[(i * (nz + 1) + j) as usize];
+    for i in 0..=nx {
+        for j in 0..=nz {
+            let (x, z) = at(i, j);
+            let dx = h(i.saturating_sub(1), j) - h((i + 1).min(nx), j);
+            let dz = h(i, j.saturating_sub(1)) - h(i, (j + 1).min(nz));
+            let n = Vec3::new(dx, 2.0 * STEP, dz).normalize();
+            let p = Vec3::new(x, h(i, j), z);
+            lp.vert(p, n, color(p, (1.0 - n.y) * 4.0));
+        }
+    }
+    for i in 0..nx {
+        for j in 0..nz {
+            let (x, z) = at(i, j);
+            if inside(x, z) < -1.0 {
+                continue;
+            }
+            let a = i * (nz + 1) + j;
+            let b = a + nz + 1;
+            lp.face(a, a + 1, b);
+            lp.face(b, a + 1, b + 1);
+        }
+    }
+    lp.build()
+}
+
+fn normal(x: f32, z: f32) -> Vec3 {
+    let dx = raw_height(x - STEP, z) - raw_height(x + STEP, z);
+    let dz = raw_height(x, z - STEP) - raw_height(x, z + STEP);
+    Vec3::new(dx, 2.0 * STEP, dz).normalize()
+}
+
+/// Points along a road, gently winding.
+pub fn road(a: RegionId, b: RegionId) -> Vec<Vec2> {
+    let (p, q) = (region_pos(a).xz(), region_pos(b).xz());
+    let side = (q - p).perp().normalize();
+    let n = (p.distance(q) / 0.12) as usize;
+    (0..=n)
+        .map(|i| {
+            let t = i as f32 / n as f32;
+            let s = |k: f32| (t * k * std::f32::consts::PI).sin();
+            let turn = hash(a as u32 * 7 + b as u32) - 0.5;
+            p.lerp(q, t)
+                + side * (0.9 * s(2.0) + 1.8 * turn * s(3.0) + 0.4 * s(5.0) + 0.18 * s(11.0))
+        })
+        .collect()
+}
+
+pub fn roads_mesh() -> Mesh {
+    const ACROSS: [f32; 5] = [-0.18, -0.09, 0.0, 0.09, 0.18];
+    let mut lp = Lp::default();
+    for (a, b) in ROADS {
+        let mut last: Option<Vec<u32>> = None;
+        for w in road(a, b).windows(2) {
+            let clear = |r| region_pos(r).xz().distance(w[0]) > 2.0;
+            if !(clear(a) && clear(b)) {
+                last = None;
+                continue;
+            }
+            let side = (w[1] - w[0]).perp().normalize();
+            // Peter out toward either end.
+            let end = [a, b].map(|r| region_pos(r).xz().distance(w[0]));
+            let wide = smooth(1.9, 2.9, end[0].min(end[1]));
+            let row: Vec<u32> = ACROSS
+                .iter()
+                .map(|&k| {
+                    let p = w[0] + side * k * wide;
+                    // The outer edges dip into the ground.
+                    let lift = if k.abs() > 0.15 { -0.02 } else { 0.05 };
+                    let at = ground(p.x, p.y) + Vec3::Y * lift;
+                    lp.vert(at, normal(p.x, p.y), [0.86, 0.79, 0.66])
+                })
+                .collect();
+            if let Some(old) = last {
+                for i in 0..ACROSS.len() - 1 {
+                    lp.face(old[i], old[i + 1], row[i]);
+                    lp.face(old[i + 1], row[i + 1], row[i]);
+                }
+            }
+            last = Some(row);
+        }
+    }
+    lp.build()
+}
+
+/// The water of the Jordan.
+pub fn jordan_mesh() -> Mesh {
+    let mut lp = Lp::default();
+    let long = JORDAN_SOURCE - JORDAN_MOUTH;
+    lp.surface((400, 2), Vec3::Y * -50.0, [0.25, 0.60, 0.66], |t, w| {
+        let z = JORDAN_MOUTH + long * t;
+        let wide = 0.55 + 0.25 * noise(z * 0.4, 77.0);
+        let x = jordan(z) + (2.0 * w - 1.0) * wide;
+        // Dive out of sight where the sea takes over.
+        let dive = 1.5 * (smooth(-8.0, JORDAN_MOUTH, z) + smooth(-67.0, JORDAN_SOURCE, z));
+        Vec3::new(x, jordan_level(z) - 0.02 - dive, z)
+    });
+    lp.build()
+}
+
+fn distance_to_road(p: Vec2, roads: &[Vec<Vec2>]) -> f32 {
+    roads
+        .iter()
+        .flatten()
+        .map(|q| q.distance(p))
+        .fold(f32::MAX, f32::min)
+}
+
+/// Trees, bushes and rocks, in tiles so that those out of sight cost nothing.
+pub fn scatter_meshes() -> Vec<Mesh> {
+    const TILE: f32 = 12.0;
+    let mut tiles: HashMap<(i32, i32), Lp> = HashMap::default();
+    let roads: Vec<_> = ROADS.iter().map(|&(a, b)| road(a, b)).collect();
+    let villages = villages();
+    for n in 0..58_000u32 {
+        let r = |k: u32| hash(n * 8 + k);
+        let (x, z) = (-36.0 + r(0) * 98.0, -92.0 + r(1) * 154.0);
+        let by_river = near_jordan(x, z) < 1.0 || (z < -60.0 && galilee(x, z) < 1.25);
+        let by_arches = (x - aqueduct(z)).abs() < 0.5 && (-47.0..-21.0).contains(&z);
+        let d = x - coast(z);
+        if inside(x, z) < 6.0 || d < 1.0 || dead_sea(x, z) < 1.14 || by_river || by_arches {
+            continue;
+        }
+        let p2 = Vec2::new(x, z);
+        if RegionId::ALL
+            .iter()
+            .any(|&c| region_pos(c).xz().distance(p2) < 3.0)
+            || villages.iter().any(|v| v.distance(p2) < 1.5)
+            || distance_to_road(p2, &roads) < 0.45
+        {
+            continue;
+        }
+        let g = lushness(x, z);
+        let p = ground(x, z) - Vec3::Y * 0.03;
+        let t = Transform::from_translation(p)
+            .with_rotation(Quat::from_rotation_y(r(2) * 6.3))
+            .with_scale(Vec3::splat(0.55 + 0.42 * r(3)));
+        let kind = r(4);
+        let tile = ((x / TILE).floor() as i32, (z / TILE).floor() as i32);
+        let lp = tiles.entry(tile).or_default();
+        // Groves and clearings.
+        let grove = 0.2 + 1.2 * smooth(0.3, 0.65, noise(x * 0.3 + 70.0, z * 0.3));
+        lp.at(t, |l| {
+            if r(5) < g * 0.6 * grove {
+                if (x > 18.0 && (near_jordan(x, z) < 5.0 || z > -18.0)) || (d < 3.0 && kind < 0.5) {
+                    palm(l, n);
+                } else if kind < 0.3 {
+                    cypress(l);
+                } else if kind < 0.75 {
+                    olive(l, n);
+                } else {
+                    bush(l, n);
+                }
+            } else if r(5) > 0.975 - 0.05 * (1.0 - g) {
+                rocks(l, n);
+            } else if g < 0.4 && r(5) > 0.72 && kind < 0.35 {
+                // Desert scrub.
+                l.blob(
+                    Vec3::Y * 0.04,
+                    Vec3::new(0.11, 0.07, 0.11),
+                    [0.62, 0.60, 0.32],
+                    n,
+                );
+            }
+        });
+    }
+    tiles.into_values().map(Lp::build).collect()
+}
+
+const BARK: Rgb = [0.45, 0.33, 0.22];
+
+pub fn cypress(l: &mut Lp) {
+    l.swaying(Vec3::Y * 0.25, cypress_still);
+}
+
+fn cypress_still(l: &mut Lp) {
+    l.frustum(Vec3::ZERO, 0.04, 0.03, 0.15, BARK);
+    l.lathe(
+        Vec3::ZERO,
+        &[
+            (0.02, 0.1),
+            (0.11, 0.18),
+            (0.15, 0.36),
+            (0.11, 0.66),
+            (0.05, 0.92),
+            (0.0, 1.06),
+        ],
+        [0.18, 0.40, 0.21],
+    );
+}
+
+pub fn olive(l: &mut Lp, seed: u32) {
+    l.swaying(Vec3::Y * 0.27, |l| olive_still(l, seed));
+}
+
+fn olive_still(l: &mut Lp, seed: u32) {
+    l.frustum(Vec3::ZERO, 0.06, 0.04, 0.25, BARK);
+    l.blob(
+        Vec3::new(0.0, 0.38, 0.0),
+        Vec3::new(0.25, 0.18, 0.25),
+        [0.46, 0.57, 0.32],
+        seed,
+    );
+    l.blob(
+        Vec3::new(0.13, 0.47, 0.06),
+        Vec3::splat(0.15),
+        [0.52, 0.63, 0.36],
+        seed + 1,
+    );
+}
+
+pub fn bush(l: &mut Lp, seed: u32) {
+    l.swaying(Vec3::Y * 0.5, |l| bush_still(l, seed));
+}
+
+fn bush_still(l: &mut Lp, seed: u32) {
+    l.blob(
+        Vec3::Y * 0.1,
+        Vec3::new(0.2, 0.15, 0.2),
+        [0.35, 0.58, 0.24],
+        seed,
+    );
+}
+
+pub fn palm(l: &mut Lp, seed: u32) {
+    l.swaying(Vec3::Y * 0.3, |l| palm_still(l, seed));
+}
+
+fn palm_still(l: &mut Lp, seed: u32) {
+    let lean = 0.06 + 0.08 * hash(seed);
+    let p = Vec3::new(lean * 2.8, 0.96, 0.0);
+    l.surface((10, 8), Vec3::Y * 0.4, [0.58, 0.43, 0.27], |u, t| {
+        let (sin, cos) = (u * std::f32::consts::TAU).sin_cos();
+        let r = 0.055 - 0.023 * t;
+        Vec3::new(
+            lean * 2.8 * t * (0.4 + 0.6 * t) + cos * r,
+            0.98 * t,
+            sin * r,
+        )
+    });
+    for i in 0..8 {
+        let a = i as f32 * 0.785 + hash(seed + 3);
+        let dir = Vec3::new(a.cos(), 0.0, a.sin());
+        let side = Vec3::new(-a.sin(), 0.0, a.cos());
+        let c = [0.30, 0.60 - 0.1 * (i % 2) as f32, 0.22];
+        l.cloth((5, 2), Vec3::Y * -50.0, c, |t, w| {
+            let w = 2.0 * w - 1.0;
+            let wide = 0.08 * (t.sqrt() * std::f32::consts::PI).sin().max(0.0);
+            let rise = 0.46 * t - 0.60 * t * t - 0.25 * w.abs() * wide;
+            p + dir * 0.5 * t + side * w * wide + Vec3::Y * rise
+        });
+    }
+    l.blob(
+        p - Vec3::Y * 0.05,
+        Vec3::splat(0.06),
+        [0.70, 0.38, 0.12],
+        seed,
+    ); // dates
+}
+
+pub fn rocks(l: &mut Lp, seed: u32) {
+    let c = mix(ROCK, [0.86, 0.72, 0.52], hash(seed));
+    let k = 0.5 + hash(seed + 5);
+    l.blob(Vec3::Y * 0.06, Vec3::new(0.25, 0.2, 0.2) * k, c, seed);
+    l.blob(
+        Vec3::new(0.25, 0.03, 0.1) * k,
+        Vec3::splat(0.13) * k,
+        c,
+        seed + 1,
+    );
+    l.blob(
+        Vec3::new(-0.1, 0.02, 0.26) * k,
+        Vec3::splat(0.1) * k,
+        c,
+        seed + 2,
+    );
+}

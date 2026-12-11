@@ -1,0 +1,13 @@
+[package]
+name = "betar-rules"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rand = { workspace = true }
+rand_chacha = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+ron = { workspace = true }

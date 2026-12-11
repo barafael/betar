@@ -1,0 +1,468 @@
+//! Every change to the game is an [`Effect`], with its dice already rolled, so
+//! applying the same effects anywhere gives the same game.
+
+use crate::dice::Roll;
+use crate::map::RegionId;
+use crate::state::*;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Order {
+    Hide,
+    Dig,
+    Recruit,
+    Requisition,
+    Ambush,
+    Storm,
+    Proclaim,
+    March { to: RegionId, count: i32 },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Effect {
+    /// A rebel order. The rolls decide Roman and rebel losses, if it is an attack.
+    Rebel {
+        at: RegionId,
+        order: Order,
+        rolls: [Roll; 2],
+    },
+    EndRebelPhase,
+    MoveColumn {
+        column: ColumnId,
+        to: RegionId,
+    },
+    /// Rest behind the walls of a garrisoned place.
+    RestColumn {
+        column: ColumnId,
+    },
+    /// Search a region and fight what is found. Rolls: search, rebel losses, Roman losses.
+    Sweep {
+        column: ColumnId,
+        rolls: [Roll; 3],
+    },
+    EndRomanPhase,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Error)]
+pub enum RuleError {
+    #[error("The revolt is over")]
+    GameOver,
+    #[error("It is the other side's turn")]
+    WrongPhase,
+    #[error("No orders left this month")]
+    NoOrders,
+    #[error("Already acted this month")]
+    AlreadyActed,
+    #[error("No fighters here")]
+    NoFighters,
+    #[error("Already hidden")]
+    AlreadyHidden,
+    #[error("The tunnels are complete")]
+    TunnelsComplete,
+    #[error("No weapons left")]
+    NoArms,
+    #[error("Nobody here will join")]
+    NoRecruits,
+    #[error("The villages are stripped bare")]
+    NoSupport,
+    #[error("No column within reach")]
+    NoColumn,
+    #[error("No garrison here")]
+    NoGarrison,
+    #[error("A column protects the garrison")]
+    GarrisonProtected,
+    #[error("Only where the banner flies")]
+    NotFree,
+    #[error("Too far")]
+    TooFar,
+    #[error("Not enough fighters")]
+    NotEnoughFighters,
+}
+
+/// What an order would do, in words, or why it is not allowed.
+pub fn preview(s: &GameState, r: RegionId, order: Order) -> Result<String, RuleError> {
+    check(s, r, order)?;
+    let reg = s.region(r);
+    let range = |(a, b): (i32, i32)| {
+        if a == b {
+            format!("{a}")
+        } else {
+            format!("{a}-{b}")
+        }
+    };
+    Ok(match order {
+        Order::Hide if reg.free => {
+            "Exposure to 0, but the banner comes down (-2 legitimacy)".into()
+        }
+        Order::Hide => "Exposure to 0".into(),
+        Order::Dig => "+1 tunnels: harder to find, better cover".into(),
+        Order::Recruit => {
+            let n = s.recruits(r);
+            format!("+{n} fighters, -{n} weapons, +1 exposure")
+        }
+        Order::Requisition => format!("+{} grain, -1 support", r.fertility() + 2),
+        Order::Ambush => {
+            let c = s.ambush_target(r).expect("checked");
+            let o = s.odds(r, c.strength, false);
+            format!(
+                "Column of {} at {}: kill {}, lose {}. +2 exposure",
+                c.strength,
+                c.at.name(),
+                range(o.romans),
+                range(o.rebels)
+            )
+        }
+        Order::Storm => {
+            let o = s.odds(r, reg.garrison, true);
+            format!(
+                "Garrison of {}: kill {}, lose {}. +3 exposure",
+                reg.garrison,
+                range(o.romans),
+                range(o.rebels)
+            )
+        }
+        Order::Proclaim => "+3 legitimacy, +1 support, +2 exposure, -1 grain".into(),
+        Order::March { count, .. } => format!("{count} of {} fighters leave", reg.fighters),
+    })
+}
+
+fn check(s: &GameState, r: RegionId, order: Order) -> Result<(), RuleError> {
+    use RuleError::*;
+    if s.outcome.is_some() {
+        return Err(GameOver);
+    }
+    if s.phase != Phase::Rebels {
+        return Err(WrongPhase);
+    }
+    if s.orders <= 0 {
+        return Err(NoOrders);
+    }
+    let reg = s.region(r);
+    if reg.acted {
+        return Err(AlreadyActed);
+    }
+    if reg.fighters <= 0 {
+        return Err(NoFighters);
+    }
+    let ok = |cond: bool, e: RuleError| if cond { Ok(()) } else { Err(e) };
+    match order {
+        Order::Hide => ok(reg.exposure > 0 || reg.free, AlreadyHidden),
+        Order::Dig => ok(reg.tunnels < MAX_TUNNELS, TunnelsComplete),
+        Order::Recruit => {
+            ok(s.arms > 0, NoArms)?;
+            ok(s.recruits(r) > 0, NoRecruits)
+        }
+        Order::Requisition => ok(reg.support > 0, NoSupport),
+        Order::Ambush => ok(s.ambush_target(r).is_some(), NoColumn),
+        Order::Storm => {
+            ok(reg.garrison > 0, NoGarrison)?;
+            ok(s.columns.iter().all(|c| c.at != r), GarrisonProtected)
+        }
+        Order::Proclaim => ok(reg.free, NotFree),
+        Order::March { to, count } => {
+            ok(r.neighbors().any(|n| n == to), TooFar)?;
+            ok((1..=reg.fighters).contains(&count), NotEnoughFighters)
+        }
+    }
+}
+
+/// Validate and apply an effect. On an error the state is unchanged.
+pub fn apply_effect(s: &mut GameState, effect: &Effect) -> Result<(), RuleError> {
+    if s.outcome.is_some() {
+        return Err(RuleError::GameOver);
+    }
+    let expect = match effect {
+        Effect::Rebel { .. } | Effect::EndRebelPhase => Phase::Rebels,
+        _ => Phase::Romans,
+    };
+    if s.phase != expect {
+        return Err(RuleError::WrongPhase);
+    }
+    match *effect {
+        Effect::Rebel { at, order, rolls } => {
+            check(s, at, order)?;
+            rebel_order(s, at, order, rolls);
+        }
+        Effect::EndRebelPhase => s.phase = Phase::Romans,
+        Effect::MoveColumn { column, to } => {
+            let i = ready_column(s, column)?;
+            let c = &mut s.columns[i];
+            if c.moved {
+                return Err(RuleError::AlreadyActed);
+            }
+            if !c.at.neighbors().any(|n| n == to) {
+                return Err(RuleError::TooFar);
+            }
+            c.at = to;
+            c.moved = true;
+        }
+        Effect::RestColumn { column } => {
+            let i = ready_column(s, column)?;
+            if s.region(s.columns[i].at).garrison == 0 {
+                return Err(RuleError::NoGarrison);
+            }
+            if s.columns[i].moved {
+                return Err(RuleError::AlreadyActed);
+            }
+            s.columns[i].strength += 2;
+            s.columns[i].done = true;
+        }
+        Effect::Sweep { column, rolls } => {
+            let i = ready_column(s, column)?;
+            // After a march, only rebels in plain sight can be attacked.
+            let c = &s.columns[i];
+            if c.moved && s.region(c.at).exposure < 4 {
+                return Err(RuleError::AlreadyActed);
+            }
+            s.columns[i].done = true;
+            sweep(s, i, rolls);
+        }
+        Effect::EndRomanPhase => end_month(s),
+    }
+    check_end(s);
+    Ok(())
+}
+
+fn ready_column(s: &GameState, id: ColumnId) -> Result<usize, RuleError> {
+    let i = s
+        .columns
+        .iter()
+        .position(|c| c.id == id)
+        .ok_or(RuleError::NoColumn)?;
+    if s.columns[i].done {
+        Err(RuleError::AlreadyActed)
+    } else {
+        Ok(i)
+    }
+}
+
+fn expose(s: &mut GameState, r: RegionId, by: i32) {
+    let reg = s.region_mut(r);
+    reg.exposure = (reg.exposure + by).clamp(0, MAX_EXPOSURE);
+}
+
+fn battle(s: &mut GameState, r: RegionId, romans: i32, rebels: i32) {
+    s.region_mut(r).fighters -= rebels;
+    s.arms += romans;
+    s.roman_losses += romans;
+    s.rebel_losses += rebels;
+}
+
+fn lower_banner(s: &mut GameState, r: RegionId) {
+    s.region_mut(r).free = false;
+    s.legitimacy = (s.legitimacy - 2).max(0);
+}
+
+fn rebel_order(s: &mut GameState, r: RegionId, order: Order, rolls: [Roll; 2]) {
+    s.orders -= 1;
+    s.region_mut(r).acted = true;
+    let name = r.name();
+    match order {
+        Order::Hide => {
+            s.region_mut(r).exposure = 0;
+            if s.region(r).free {
+                lower_banner(s, r);
+            }
+            s.say(format!("{name}: the fighters melt away underground."));
+        }
+        Order::Dig => {
+            s.region_mut(r).tunnels += 1;
+            s.say(format!("{name}: new tunnels are dug."));
+        }
+        Order::Recruit => {
+            let n = s.recruits(r);
+            s.region_mut(r).fighters += n;
+            s.arms -= n;
+            expose(s, r, 1);
+            s.say(format!("{name}: {n} bands take up arms."));
+        }
+        Order::Requisition => {
+            s.grain += r.fertility() + 2;
+            s.region_mut(r).support -= 1;
+            s.say(format!("{name}: grain is seized. The villagers grumble."));
+        }
+        Order::Ambush => {
+            let c = s.ambush_target(r).expect("checked").clone();
+            let odds = s.odds(r, c.strength, false);
+            let (romans, rebels) = (rolls[0].within(odds.romans), rolls[1].within(odds.rebels));
+            battle(s, r, romans, rebels);
+            s.clashes.push(c.at);
+            expose(s, r, 2);
+            s.say(format!(
+                "Ambush near {}: {romans} Roman and {rebels} rebel bands lost.",
+                c.at.name()
+            ));
+            for x in &mut s.columns {
+                if x.id == c.id {
+                    x.strength -= romans;
+                }
+            }
+            remove_dead_columns(s);
+        }
+        Order::Storm => {
+            let odds = s.odds(r, s.region(r).garrison, true);
+            let (romans, rebels) = (rolls[0].within(odds.romans), rolls[1].within(odds.rebels));
+            s.region_mut(r).garrison -= romans;
+            battle(s, r, romans, rebels);
+            s.clashes.push(r);
+            expose(s, r, 3);
+            s.say(format!(
+                "Assault on {name}: {romans} Roman and {rebels} rebel bands lost."
+            ));
+            if s.region(r).garrison <= 0 && s.region(r).fighters > 0 {
+                s.region_mut(r).free = true;
+                s.legitimacy += 2;
+                s.say(format!("{name} is free! +2 legitimacy"));
+            }
+        }
+        Order::Proclaim => {
+            s.legitimacy += 3;
+            s.grain = (s.grain - 1).max(0);
+            let reg = s.region_mut(r);
+            reg.support = (reg.support + 1).min(MAX_SUPPORT);
+            expose(s, r, 2);
+            s.say(format!(
+                "{name}: coins are struck, 'For the Freedom of Jerusalem'."
+            ));
+        }
+        Order::March { to, count } => {
+            s.region_mut(r).fighters -= count;
+            s.region_mut(to).fighters += count;
+            // Bands that were being watched are followed.
+            if !s.region(r).hidden() {
+                expose(s, to, 1);
+            }
+            s.say(format!("{count} bands march from {name} to {}.", to.name()));
+        }
+    }
+}
+
+fn remove_dead_columns(s: &mut GameState) {
+    let before = s.columns.len();
+    s.columns.retain(|c| c.strength > 0);
+    for _ in s.columns.len()..before {
+        s.legitimacy += 2;
+        s.say("A Roman column is wiped out! +2 legitimacy");
+    }
+}
+
+/// Chance in percent that a sweep finds the rebels.
+pub fn find_chance(reg: &Region) -> i32 {
+    if reg.free {
+        100
+    } else {
+        (10 + 20 * reg.exposure - 10 * reg.tunnels).clamp(0, 100)
+    }
+}
+
+fn sweep(s: &mut GameState, i: usize, [search, rebel_roll, roman_roll]: [Roll; 3]) {
+    let r = s.columns[i].at;
+    let name = r.name();
+    let strength = s.columns[i].strength;
+    let reg = s.region(r).clone();
+    if reg.fighters > 0 {
+        if search.percent() >= find_chance(&reg) {
+            s.say(format!("Romans search {name} and find only empty houses."));
+            if rebel_roll.percent() < 50 {
+                s.region_mut(r).support = (reg.support - 1).max(0);
+            }
+            expose(s, r, -1);
+            return;
+        }
+        let cover = 1.0 - 0.15 * reg.tunnels as f32;
+        let lost = rebel_roll
+            .scale(strength as f32 * cover, 0.3, 0.65)
+            .min(reg.fighters);
+        let might = reg.fighters as f32 * (1.0 + 0.3 * reg.tunnels as f32);
+        let kill = roman_roll.scale(might, 0.12, 0.28).min(strength);
+        s.columns[i].strength -= kill;
+        battle(s, r, kill, lost);
+        s.clashes.push(r);
+        expose(s, r, -1);
+        s.say(format!(
+            "Romans attack {name}: {lost} rebel and {kill} Roman bands lost."
+        ));
+    }
+    // Nobody left to hold it: the Romans take the place back.
+    if s.region(r).fighters <= 0 && s.columns[i].strength > 0 {
+        if s.region(r).free {
+            lower_banner(s, r);
+            s.say(format!("{name} falls. -2 legitimacy"));
+        }
+        if s.region(r).garrison == 0 {
+            let n = (s.columns[i].strength / 2).clamp(1, 4);
+            s.region_mut(r).garrison = n;
+            s.columns[i].strength -= n;
+        }
+        s.region_mut(r).exposure = 0;
+        // A column that left its last men as a garrison is not a rebel victory.
+        s.columns.retain(|c| c.strength > 0);
+    } else {
+        remove_dead_columns(s);
+    }
+}
+
+/// Strength of the reinforcements landing at the end of a month, if any.
+pub fn reinforcements(month: u32) -> Option<i32> {
+    month.is_multiple_of(3).then_some(7 + month as i32 / 2)
+}
+
+fn end_month(s: &mut GameState) {
+    if let Some(strength) = reinforcements(s.month) {
+        let id = ColumnId(s.next_column);
+        s.next_column += 1;
+        s.columns.push(Column {
+            id,
+            strength,
+            at: RegionId::Caesarea,
+            moved: false,
+            done: false,
+        });
+        s.say(format!(
+            "A fresh column of {strength} bands lands at Caesarea."
+        ));
+    }
+    s.grain += s.grain_income() - s.upkeep();
+    if s.grain < 0 {
+        s.grain = 0;
+        let r = RegionId::ALL
+            .into_iter()
+            .max_by_key(|&r| s.region(r).fighters)
+            .expect("there are regions");
+        let n = s.region(r).fighters.min(2);
+        if n > 0 {
+            s.region_mut(r).fighters -= n;
+            s.say(format!("Hunger! {n} bands desert at {}.", r.name()));
+        }
+    }
+    s.legitimacy += s.legitimacy_income();
+    for reg in &mut s.regions {
+        if !reg.acted {
+            reg.exposure = (reg.exposure - 1).max(0);
+        }
+        if reg.free {
+            reg.exposure = reg.exposure.max(2);
+        }
+        reg.acted = false;
+    }
+    for c in &mut s.columns {
+        c.moved = false;
+        c.done = false;
+    }
+    s.orders = ORDERS;
+    s.phase = Phase::Rebels;
+    s.month += 1;
+}
+
+fn check_end(s: &mut GameState) {
+    s.outcome = if s.legitimacy >= TARGET {
+        Some(Outcome::Established)
+    } else if s.fighters() <= 0 {
+        Some(Outcome::Crushed)
+    } else if s.month > MONTHS {
+        Some(Outcome::Unfinished)
+    } else {
+        None
+    };
+}

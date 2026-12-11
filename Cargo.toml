@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["betar-rules", "betar-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+bevy = { version = "0.20", default-features = false, features = ["2d", "3d", "ui", "jpeg"] }
+bevy_egui = "0.43.1"
+rand = { version = "0.10", default-features = false, features = ["std", "alloc"] }
+rand_chacha = "0.10"
+serde = { version = "1", features = ["derive"] }
+ron = "0.12"
+thiserror = "2"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

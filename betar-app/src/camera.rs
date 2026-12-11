@@ -1,0 +1,166 @@
+//! Looking around, and picking regions.
+//!
+//! WASD/arrows or left-drag pan, right-drag (or Q/E) turns, the wheel zooms.
+
+use crate::scene::HAZE;
+use crate::session::Session;
+use crate::terrain;
+use betar_rules::RegionId;
+use bevy::{
+    input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
+    prelude::*,
+    window::PrimaryWindow,
+};
+use bevy_egui::EguiContexts;
+
+pub struct CameraPlugin;
+
+impl Plugin for CameraPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, spawn)
+            .add_systems(Update, (steer, pick));
+    }
+}
+
+#[derive(Component)]
+pub struct View {
+    pub focus: Vec2,
+    pub dist: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    shown: Option<(Vec2, f32, f32, f32)>,
+}
+
+fn spawn(mut commands: Commands) {
+    commands.spawn((
+        Camera3d::default(),
+        View {
+            focus: Vec2::new(2.5, 6.5),
+            dist: 60.0,
+            yaw: 0.0,
+            pitch: 0.86,
+            shown: None,
+        },
+        DistanceFog {
+            // Tone mapping darkens fog but not the sky behind it.
+            color: (HAZE.to_linear() * 2.3).with_alpha(1.0).into(),
+            falloff: FogFalloff::Linear {
+                start: 42.0,
+                end: 78.0,
+            },
+            ..default()
+        },
+    ));
+}
+
+// Bevy systems take what they need as arguments.
+#[allow(clippy::too_many_arguments)]
+fn steer(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    scroll: Res<AccumulatedMouseScroll>,
+    mut egui: EguiContexts,
+    cam: Single<(&mut View, &mut Transform, &mut DistanceFog)>,
+    mut dragging: Local<bool>,
+) {
+    let (mut view, mut tf, mut fog) = cam.into_inner();
+    let over_ui = egui.ctx_mut().is_ok_and(|c| c.is_pointer_over_egui());
+    let dt = time.delta_secs();
+    if buttons.any_just_pressed([MouseButton::Left, MouseButton::Right]) {
+        *dragging = !over_ui;
+    }
+    let axis = |neg: [KeyCode; 2], pos: [KeyCode; 2]| {
+        f32::from(keys.any_pressed(pos)) - f32::from(keys.any_pressed(neg))
+    };
+    let mut pan = Vec2::new(
+        axis(
+            [KeyCode::KeyA, KeyCode::ArrowLeft],
+            [KeyCode::KeyD, KeyCode::ArrowRight],
+        ),
+        axis(
+            [KeyCode::KeyW, KeyCode::ArrowUp],
+            [KeyCode::KeyS, KeyCode::ArrowDown],
+        ),
+    ) * view.dist
+        * 0.8
+        * dt;
+    view.yaw += axis([KeyCode::KeyE; 2], [KeyCode::KeyQ; 2]) * 1.5 * dt;
+    if *dragging && buttons.pressed(MouseButton::Right) {
+        view.yaw -= motion.delta.x * 0.005;
+        view.pitch = (view.pitch + motion.delta.y * 0.005).clamp(0.22, 1.45);
+    } else if *dragging && buttons.pressed(MouseButton::Left) {
+        pan -= motion.delta * view.dist * 0.0012;
+    }
+    let turn = Vec2::from_angle(-view.yaw);
+    view.focus += turn.rotate(pan);
+    view.focus = view
+        .focus
+        .clamp(Vec2::new(-200.0, -145.0), Vec2::new(205.0, 120.0));
+    if !over_ui {
+        let notches = match scroll.unit {
+            MouseScrollUnit::Line => scroll.delta.y,
+            MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
+        };
+        view.dist = (view.dist * (-notches * 0.1).exp()).clamp(6.0, 120.0);
+    }
+
+    // Glide toward where the player asked to look.
+    let goal = (view.focus, view.dist, view.yaw, view.pitch);
+    let s = view.shown.unwrap_or(goal);
+    let k = 1.0 - (-dt * 10.0).exp();
+    let s = (
+        s.0.lerp(goal.0, k),
+        s.1 + (goal.1 - s.1) * k,
+        s.2 + (goal.2 - s.2) * k,
+        s.3 + (goal.3 - s.3) * k,
+    );
+    view.shown = Some(s);
+    // Haze hides the edge of the world without dimming what is in view.
+    fog.falloff = FogFalloff::Linear {
+        start: (s.1 * 1.4).max(42.0),
+        end: (s.1 * 2.1).max(78.0),
+    };
+    let target = Vec3::new(s.0.x, 0.8, s.0.y);
+    let offset = Quat::from_rotation_y(s.2) * Quat::from_rotation_x(-s.3) * Vec3::Z * s.1;
+    *tf = Transform::from_translation(target + offset).looking_at(target, Vec3::Y);
+}
+
+/// A click, as opposed to a drag, selects the region under the pointer.
+fn pick(
+    buttons: Res<ButtonInput<MouseButton>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    cam: Single<(&Camera, &GlobalTransform), With<View>>,
+    mut egui: EguiContexts,
+    mut session: ResMut<Session>,
+    mut pressed_at: Local<Option<Vec2>>,
+) {
+    let Some(cursor) = window.cursor_position() else {
+        return;
+    };
+    if buttons.just_pressed(MouseButton::Left) {
+        let over_ui = egui.ctx_mut().is_ok_and(|c| c.is_pointer_over_egui());
+        *pressed_at = (!over_ui).then_some(cursor);
+    }
+    if !buttons.just_released(MouseButton::Left)
+        || pressed_at.take().is_none_or(|p| p.distance(cursor) > 6.0)
+    {
+        return;
+    }
+    let (camera, tf) = *cam;
+    let Ok(ray) = camera.viewport_to_world(tf, cursor) else {
+        return;
+    };
+    let hit = (0..2600)
+        .map(|i| ray.origin + *ray.direction * i as f32 * 0.1)
+        .find(|p| p.y < terrain::height(p.x, p.z).max(0.0));
+    let region = hit.and_then(|p| {
+        RegionId::ALL
+            .into_iter()
+            .find(|&r| terrain::region_pos(r).xz().distance(p.xz()) < 3.4)
+    });
+    if session.selected != region {
+        session.selected = region;
+    }
+}

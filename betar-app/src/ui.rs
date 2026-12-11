@@ -1,0 +1,582 @@
+//! The interface, in egui.
+
+use crate::camera::View;
+use crate::session::Session;
+use crate::terrain::{BUILD, region_pos};
+use crate::units::ColumnView;
+use betar_rules::{
+    MAX_EXPOSURE, MAX_SUPPORT, MAX_TUNNELS, MONTHS, ORDERS, Order, Outcome, Phase, RegionId,
+    TARGET, find_chance, preview, reinforcements,
+};
+use bevy::prelude::*;
+use bevy_egui::{
+    EguiContexts, EguiPrimaryContextPass,
+    egui::{
+        self, Align2, Color32, FontData, FontFamily, FontTweak, Frame, RichText, Stroke, Ui,
+        epaint::text::{FontInsert, FontPriority, InsertFontFamily},
+    },
+};
+
+const INK: Color32 = Color32::from_rgb(0x3a, 0x28, 0x1a);
+const FADED: Color32 = Color32::from_rgb(0x7d, 0x66, 0x4c);
+const PAPER: Color32 = Color32::from_rgb(0xf4, 0xe8, 0xcd);
+const ROMAN: Color32 = Color32::from_rgb(0xa4, 0x22, 0x1a);
+const JUDEAN: Color32 = Color32::from_rgb(0x1f, 0x4a, 0x94);
+const EDGE: Color32 = Color32::from_rgb(0xb0, 0x92, 0x62);
+
+pub const ORDERS_LIST: [(Order, &str, KeyCode); 7] = [
+    (Order::Hide, "Go to ground", KeyCode::Digit1),
+    (Order::Dig, "Dig tunnels", KeyCode::Digit2),
+    (Order::Recruit, "Recruit", KeyCode::Digit3),
+    (Order::Requisition, "Requisition grain", KeyCode::Digit4),
+    (Order::Ambush, "Ambush a column", KeyCode::Digit5),
+    (Order::Storm, "Storm the garrison", KeyCode::Digit6),
+    (Order::Proclaim, "Mint coins", KeyCode::Digit7),
+];
+
+pub struct UiPlugin;
+
+impl Plugin for UiPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, hotkeys).add_systems(
+            EguiPrimaryContextPass,
+            (
+                style,
+                (labels, top_bar, region_panel, chronicle, dialogs)
+                    .chain()
+                    .run_if(resource_exists::<FontsReady>),
+            )
+                .chain(),
+        );
+    }
+}
+
+/// Egui panics on a font family it does not know yet, and only learns of new
+/// ones at the start of its next frame.
+#[derive(Resource)]
+struct FontsReady;
+
+fn style(mut commands: Commands, mut contexts: EguiContexts, mut frames: Local<u32>) {
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    *frames = (*frames + 1).min(4);
+    if *frames == 3 {
+        commands.insert_resource(FontsReady);
+    }
+    if *frames > 1 {
+        return;
+    }
+    let font = |name: &str, data: &'static [u8], family: FontFamily| {
+        ctx.add_font(FontInsert::new(
+            name,
+            // Old Standard rides high in its line; bring it to the middle.
+            FontData::from_static(data).tweak(FontTweak {
+                y_offset_factor: 0.18,
+                ..default()
+            }),
+            vec![InsertFontFamily {
+                family,
+                priority: FontPriority::Highest,
+            }],
+        ));
+    };
+    font(
+        "OldStandard",
+        include_bytes!("../../assets/fonts/OldStandard-Regular.ttf"),
+        FontFamily::Proportional,
+    );
+    font(
+        "OldStandard-Bold",
+        include_bytes!("../../assets/fonts/OldStandard-Bold.ttf"),
+        FontFamily::Name("bold".into()),
+    );
+    ctx.set_theme(egui::Theme::Light);
+    ctx.style_mut_of(egui::Theme::Light, |s| {
+        use egui::{FontId, TextStyle};
+        s.text_styles
+            .insert(TextStyle::Body, FontId::proportional(17.0));
+        s.text_styles
+            .insert(TextStyle::Button, FontId::proportional(17.0));
+        s.text_styles
+            .insert(TextStyle::Small, FontId::proportional(14.0));
+        s.visuals.override_text_color = Some(INK);
+        s.spacing.button_padding = egui::vec2(10.0, 4.0);
+        s.interaction.selectable_labels = false;
+        s.spacing.scroll.fade.strength = 0.0;
+        let w = &mut s.visuals.widgets;
+        for (v, fill) in [
+            (&mut w.inactive, Color32::from_rgb(0xe6, 0xd3, 0xa8)),
+            (&mut w.hovered, Color32::from_rgb(0xf7, 0xdf, 0x9c)),
+            (&mut w.active, Color32::from_rgb(0xdd, 0xb9, 0x66)),
+        ] {
+            v.weak_bg_fill = fill;
+            v.bg_fill = fill;
+            v.bg_stroke = Stroke::new(1.0, EDGE);
+        }
+    });
+}
+
+fn paper() -> Frame {
+    Frame::NONE
+        .fill(PAPER.gamma_multiply(0.96))
+        .stroke(Stroke::new(1.5, EDGE))
+        .corner_radius(6)
+        .inner_margin(12)
+}
+
+fn bold(s: impl Into<String>, size: f32) -> RichText {
+    RichText::new(s)
+        .family(FontFamily::Name("bold".into()))
+        .size(size)
+}
+
+fn lower_first(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_lowercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+fn signed(n: i32) -> String {
+    format!("{n:+}")
+}
+
+/// Filled and empty pips.
+fn pips(ui: &mut Ui, n: i32, max: i32, color: Color32) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(max as f32 * 13.0, 14.0), egui::Sense::hover());
+    for i in 0..max {
+        let c = rect.left_center() + egui::vec2(6.0 + 13.0 * i as f32, 1.0);
+        if i < n {
+            ui.painter().circle_filled(c, 4.5, color);
+        } else {
+            ui.painter().circle_stroke(c, 4.0, Stroke::new(1.0, EDGE));
+        }
+    }
+}
+
+fn hotkeys(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
+    if session.show_help || session.state.outcome.is_some() {
+        return;
+    }
+    if keys.any_just_pressed([KeyCode::Space, KeyCode::Enter]) {
+        session.end_month();
+    }
+    if keys.just_pressed(KeyCode::Escape) {
+        session.selected = None;
+    }
+    if let Some(r) = session.selected {
+        for (order, _, key) in ORDERS_LIST {
+            if keys.just_pressed(key) && preview(&session.state, r, order).is_ok() {
+                session.order(r, order);
+            }
+        }
+    }
+}
+
+/// High enough to clear the place's buildings.
+fn label_height(r: RegionId) -> f32 {
+    match r {
+        RegionId::Herodium => 4.3,
+        RegionId::Betar => 3.7,
+        _ => 2.9,
+    }
+}
+
+/// Names over the places, strengths over the columns.
+fn labels(
+    mut contexts: EguiContexts,
+    mut session: ResMut<Session>,
+    cam: Single<(&Camera, &GlobalTransform), With<View>>,
+    columns: Query<(&ColumnView, &GlobalTransform)>,
+) {
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    let (camera, tf) = *cam;
+    let spot = |p: Vec3| {
+        let q = camera.world_to_viewport(tf, p).ok()?;
+        Some(egui::pos2(q.x, q.y))
+    };
+    for (view, at) in &columns {
+        if let (Some(pos), Some(c)) = (
+            spot(at.translation() + Vec3::Y * 1.15),
+            session.state.column(view.id),
+        ) {
+            egui::Area::new(egui::Id::new(("column", view.id.0)))
+                .order(egui::Order::Background)
+                .interactable(false)
+                .pivot(Align2::CENTER_BOTTOM)
+                .fixed_pos(pos)
+                .constrain(false)
+                .show(ctx, |ui| {
+                    Frame::NONE
+                        .fill(ROMAN)
+                        .corner_radius(8)
+                        .inner_margin(egui::vec2(7.0, 1.0))
+                        .show(ui, |ui| {
+                            ui.label(bold(c.strength.to_string(), 16.0).color(Color32::WHITE))
+                        });
+                });
+        }
+    }
+    for r in RegionId::ALL {
+        let Some(pos) = spot(region_pos(r) + Vec3::Y * label_height(r) * BUILD) else {
+            continue;
+        };
+        let reg = session.state.region(r).clone();
+        let (color, selected) = (
+            if reg.free { JUDEAN } else { ROMAN },
+            session.selected == Some(r),
+        );
+        let color = if !reg.free && reg.garrison == 0 {
+            FADED
+        } else {
+            color
+        };
+        let area = egui::Area::new(egui::Id::new(("region", r.idx())))
+            .order(egui::Order::Background)
+            .pivot(Align2::CENTER_BOTTOM)
+            .fixed_pos(pos)
+            .constrain(false)
+            .sense(egui::Sense::click())
+            .show(ctx, |ui| {
+                Frame::NONE
+                    .fill(PAPER.gamma_multiply(if selected { 1.0 } else { 0.88 }))
+                    .stroke(Stroke::new(if selected { 3.0 } else { 1.5 }, color))
+                    .corner_radius(5)
+                    .inner_margin(egui::vec2(9.0, 3.0))
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
+                        ui.vertical_centered(|ui| {
+                            ui.set_max_width(130.0);
+                            ui.label(bold(r.name(), 18.0).color(color));
+                            let mut bits = vec![];
+                            if reg.fighters > 0 {
+                                let how = if reg.hidden() { "hidden" } else { "seen" };
+                                bits.push(format!("{} {how}", reg.fighters));
+                            }
+                            if reg.garrison > 0 {
+                                bits.push(format!("garrison {}", reg.garrison));
+                            }
+                            if !bits.is_empty() {
+                                ui.label(RichText::new(bits.join(", ")).size(14.0));
+                            }
+                        });
+                    });
+            });
+        if area.response.clicked() {
+            session.selected = Some(r);
+        }
+    }
+}
+
+fn top_bar(mut contexts: EguiContexts, mut session: ResMut<Session>) {
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    let mut help = false;
+    egui::Area::new(egui::Id::new("top"))
+        .anchor(Align2::LEFT_TOP, [14.0, 10.0])
+        .show(ctx, |ui| {
+            paper().inner_margin(egui::vec2(16.0, 7.0)).show(ui, |ui| {
+                let s = &session.state;
+                // The row's height up front, so that everything in it lines up.
+                ui.spacing_mut().interact_size.y = 30.0;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 7.0;
+                    ui.label(bold(
+                        format!("Month {} of {MONTHS}", s.month.min(MONTHS)),
+                        19.0,
+                    ));
+                    ui.separator();
+                    ui.label("Legitimacy");
+                    ui.label(bold(format!("{} / {TARGET}", s.legitimacy), 19.0).color(JUDEAN));
+                    ui.label(RichText::new(signed(s.legitimacy_income())).color(FADED))
+                        .on_hover_text("Each month, from the places where your banner flies");
+                    ui.separator();
+                    ui.label("Grain");
+                    ui.label(bold(s.grain.to_string(), 19.0));
+                    let net = s.grain_income() - s.upkeep();
+                    let color = if net < 0 { ROMAN } else { FADED };
+                    ui.label(RichText::new(signed(net)).color(color))
+                        .on_hover_text(format!(
+                            "Harvest {}, eaten {}",
+                            s.grain_income(),
+                            s.upkeep()
+                        ));
+                    ui.separator();
+                    ui.label("Weapons");
+                    ui.label(bold(s.arms.to_string(), 19.0))
+                        .on_hover_text("Taken from fallen Romans. Recruits need them.");
+                    ui.separator();
+                    ui.label("Fighters");
+                    ui.label(bold(s.fighters().to_string(), 19.0));
+                    ui.separator();
+                    ui.label("Orders");
+                    pips(ui, s.orders, ORDERS, JUDEAN);
+                    ui.separator();
+                    help = ui.button("?").clicked();
+                });
+            });
+        });
+    if help {
+        session.show_help = true;
+    }
+
+    let romans = session.state.phase == Phase::Romans && session.state.outcome.is_none();
+    let mut end = false;
+    egui::Area::new(egui::Id::new("end"))
+        .anchor(Align2::RIGHT_BOTTOM, [-14.0, -14.0])
+        .show(ctx, |ui| {
+            if romans {
+                paper().show(ui, |ui| {
+                    ui.label(bold("The Romans are moving...", 20.0).color(ROMAN))
+                });
+            } else {
+                let b = egui::Button::new(bold("End the month", 22.0).color(PAPER)).fill(JUDEAN);
+                end = ui
+                    .add_sized([190.0, 48.0], b)
+                    .on_hover_text("Space")
+                    .clicked();
+            }
+        });
+    if end {
+        session.end_month();
+    }
+}
+
+fn region_panel(mut contexts: EguiContexts, mut session: ResMut<Session>) {
+    let Some(r) = session.selected else { return };
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    let mut chosen = None;
+    egui::Area::new(egui::Id::new("panel"))
+        .anchor(Align2::RIGHT_TOP, [-14.0, 74.0])
+        .show(ctx, |ui| {
+            let room = ui.ctx().content_rect().height() - 180.0;
+            paper().show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(room)
+                    .min_scrolled_height(room)
+                    .show(ui, |ui| {
+                        ui.set_width(320.0);
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        let s = &session.state;
+                        let reg = s.region(r);
+                        let (status, color) = if reg.free {
+                            ("Free", JUDEAN)
+                        } else if reg.garrison > 0 {
+                            ("Roman", ROMAN)
+                        } else {
+                            ("No one's", FADED)
+                        };
+                        ui.vertical_centered(|ui| {
+                            ui.label(bold(r.name(), 25.0));
+                            let text = format!("{status}. {}", r.blurb());
+                            ui.label(RichText::new(text).size(15.0).color(color));
+                        });
+                        ui.separator();
+                        egui::Grid::new("stats")
+                            .num_columns(2)
+                            .spacing([14.0, 3.0])
+                            .show(ui, |ui| {
+                                ui.label("Fighters");
+                                ui.label(bold(reg.fighters.to_string(), 17.0).color(JUDEAN));
+                                ui.end_row();
+                                ui.label("Garrison");
+                                ui.label(bold(reg.garrison.to_string(), 17.0).color(ROMAN));
+                                ui.end_row();
+                                ui.label("Exposure")
+                                    .on_hover_text("How clearly the Romans see you here");
+                                ui.horizontal(|ui| {
+                                    pips(ui, reg.exposure, MAX_EXPOSURE, ROMAN);
+                                    ui.label(
+                                        RichText::new(if reg.hidden() { "hidden" } else { "seen" })
+                                            .size(14.0),
+                                    );
+                                });
+                                ui.end_row();
+                                ui.label("Tunnels");
+                                pips(ui, reg.tunnels, MAX_TUNNELS, INK);
+                                ui.end_row();
+                                ui.label("Support");
+                                pips(ui, reg.support, MAX_SUPPORT, JUDEAN);
+                                ui.end_row();
+                            });
+                        if reg.fighters > 0 {
+                            let text =
+                                format!("A Roman search would find you: {}%", find_chance(reg));
+                            ui.vertical_centered(|ui| {
+                                ui.label(RichText::new(text).size(14.0).color(FADED))
+                            });
+                        }
+                        ui.separator();
+                        ui.vertical_centered(|ui| {
+                            for (n, (order, name, _)) in ORDERS_LIST.into_iter().enumerate() {
+                                let title = format!("{}   {name}", n + 1);
+                                match preview(s, r, order) {
+                                    Ok(text) => {
+                                        let size = egui::vec2(ui.available_width(), 28.0);
+                                        if ui.add_sized(size, egui::Button::new(title)).clicked() {
+                                            chosen = Some(order);
+                                        }
+                                        ui.label(RichText::new(text).size(14.0));
+                                    }
+                                    Err(e) => {
+                                        let text =
+                                            format!("{title}: {}", lower_first(&e.to_string()));
+                                        ui.label(RichText::new(text).size(15.0).color(EDGE));
+                                    }
+                                }
+                            }
+                        });
+                        let can_march = r
+                            .neighbors()
+                            .any(|to| preview(s, r, Order::March { to, count: 1 }).is_ok());
+                        if can_march {
+                            ui.separator();
+                            ui.vertical_centered(|ui| ui.label(bold("March to", 16.0)));
+                            ui.spacing_mut().interact_size.y = 28.0;
+                            for to in r.neighbors() {
+                                ui.horizontal(|ui| {
+                                    ui.add_sized(
+                                        [120.0, 28.0],
+                                        egui::Label::new(to.name()).halign(egui::Align::Center),
+                                    );
+                                    let gap = ui.spacing().item_spacing.x;
+                                    let wide = (ui.available_width() - gap) / 2.0;
+                                    let half = (reg.fighters + 1) / 2;
+                                    for (count, what) in [(half, "half"), (reg.fighters, "all")] {
+                                        let b = egui::Button::new(format!("{what} ({count})"));
+                                        if ui.add_sized([wide, 28.0], b).clicked() {
+                                            chosen = Some(Order::March { to, count });
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                    })
+            });
+        });
+    if let Some(order) = chosen {
+        session.order(r, order);
+    }
+}
+
+fn chronicle(mut contexts: EguiContexts, session: Res<Session>) {
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    egui::Area::new(egui::Id::new("chronicle"))
+        .anchor(Align2::LEFT_BOTTOM, [14.0, -14.0])
+        .show(ctx, |ui| {
+            paper().show(ui, |ui| {
+                ui.set_width(380.0);
+                ui.horizontal(|ui| {
+                    ui.label(bold("Chronicle", 18.0));
+                    let m = session.state.month;
+                    if let Some(next) = (m..=m + 3).find(|&k| reinforcements(k).is_some()) {
+                        let n = reinforcements(next).unwrap_or(0);
+                        ui.label(
+                            RichText::new(match next - m {
+                                0 => format!("{n} Roman bands land this month"),
+                                1 => format!("{n} Roman bands land next month"),
+                                d => format!("{n} Roman bands land in {d} months"),
+                            })
+                            .size(14.0)
+                            .color(ROMAN),
+                        );
+                    }
+                });
+                egui::ScrollArea::vertical()
+                    .max_height(130.0)
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        ui.set_width(380.0);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        for (month, line) in &session.state.log {
+                            ui.label(RichText::new(format!("{month}.  {line}")).size(15.0));
+                        }
+                    });
+            });
+        });
+}
+
+fn dialogs(mut contexts: EguiContexts, mut session: ResMut<Session>) {
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    let dialog = |ctx: &egui::Context, add: &mut dyn FnMut(&mut Ui)| {
+        egui::Area::new(egui::Id::new("dialog"))
+            .order(egui::Order::Foreground)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                paper().inner_margin(26).show(ui, |ui| {
+                    ui.set_width(580.0);
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    ui.vertical_centered(|ui| add(ui));
+                })
+            });
+    };
+    if let Some(outcome) = session.state.outcome {
+        let (title, text) = match outcome {
+            Outcome::Established => (
+                "Year One of the Redemption of Israel",
+                "Your coins pass from hand to hand and your courts sit in the open. Far off in \
+                 Britain, Julius Severus receives new orders. The worst is still to come, but for \
+                 now there is a Jewish state in Judea.",
+            ),
+            Outcome::Unfinished => (
+                "Severus has come",
+                "Rome's best general lands with legions from across the empire before your state \
+                 could take root. Valley by valley, he begins to starve the country out.",
+            ),
+            Outcome::Crushed => (
+                "The revolt is broken",
+                "The last bands are scattered into the desert caves, with their letters and the \
+                 keys to houses they will not see again.",
+            ),
+        };
+        let mut again = false;
+        dialog(ctx, &mut |ui| {
+            let s = &session.state;
+            ui.label(bold(title, 30.0));
+            ui.label(text);
+            ui.label(format!(
+                "Legitimacy {} of {TARGET}. Roman bands lost: {}. Rebel bands lost: {}.",
+                s.legitimacy, s.roman_losses, s.rebel_losses
+            ));
+            again = ui.button(bold("Rise again", 20.0)).clicked();
+        });
+        if again {
+            *session = Session::new();
+            session.show_help = false;
+        }
+    } else if session.show_help {
+        let mut close = false;
+        dialog(ctx, &mut |ui| {
+            ui.label(bold("Judea, 132 CE", 30.0));
+            ui.label(
+                "Hadrian is gone, and Bar Kokhba has called the country to arms. Julius Severus \
+                 will arrive from Britain in eighteen months.",
+            );
+            ui.label(
+                bold(format!("Reach {TARGET} legitimacy before he does."), 19.0).color(JUDEAN),
+            );
+            ui.label(
+                "Storm a garrison to raise your banner there, then mint coins and hold on: every \
+                 free place adds legitimacy each month. Wiping out columns helps too.",
+            );
+            ui.label(
+                "But whatever you do in the open raises exposure, and Roman columns march on what \
+                 they can see. From hiding (exposure 0 or 1), your attacks hit half again as hard \
+                 and cost you less. Go to ground in time, or be ground down.",
+            );
+            ui.label(
+                "Fighters eat grain. Recruits need weapons, and weapons come from dead Romans.",
+            );
+            ui.label(
+                RichText::new(
+                    "Click a place to give orders: one per place and three per month. Space ends \
+                     the month. Drag or WASD to move, right-drag to turn, wheel to zoom.",
+                )
+                .color(FADED),
+            );
+            close = ui.button(bold("Begin", 20.0)).clicked();
+        });
+        if close || ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            session.show_help = false;
+        }
+    }
+}

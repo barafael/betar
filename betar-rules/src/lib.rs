@@ -1,0 +1,17 @@
+//! The rules of the Bar Kokhba revolt prototype, free of any rendering.
+//!
+//! One turn is a month: the rebels give a few orders, then the Roman columns
+//! march toward whatever they can see. All changes go through [`apply_effect`].
+
+mod dice;
+mod effect;
+mod map;
+pub mod rome;
+mod state;
+#[cfg(test)]
+mod tests;
+
+pub use dice::{Dice, Roll};
+pub use effect::{Effect, Order, RuleError, apply_effect, find_chance, preview, reinforcements};
+pub use map::{ROADS, RegionId};
+pub use state::*;

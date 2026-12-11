@@ -1,0 +1,205 @@
+use crate::map::RegionId;
+use serde::{Deserialize, Serialize};
+
+pub const MONTHS: u32 = 18;
+pub const ORDERS: i32 = 3;
+/// Legitimacy at which the rebel state is established.
+pub const TARGET: i32 = 34;
+pub const MAX_EXPOSURE: i32 = 5;
+pub const MAX_TUNNELS: i32 = 3;
+pub const MAX_SUPPORT: i32 = 5;
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Region {
+    pub fighters: i32,
+    /// How clearly the Romans see what happens here, 0..=5.
+    pub exposure: i32,
+    pub tunnels: i32,
+    pub support: i32,
+    pub garrison: i32,
+    /// The rebel banner flies here.
+    pub free: bool,
+    /// Already received an order this month.
+    pub acted: bool,
+}
+
+impl Region {
+    /// Unseen: attacks from here come as a surprise.
+    pub fn hidden(&self) -> bool {
+        self.exposure <= 1
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub struct ColumnId(pub u32);
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Column {
+    pub id: ColumnId,
+    pub strength: i32,
+    pub at: RegionId,
+    /// Marched this month.
+    pub moved: bool,
+    /// Finished for this month.
+    pub done: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Phase {
+    Rebels,
+    Romans,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Outcome {
+    /// The state stands before Severus arrives.
+    Established,
+    Unfinished,
+    Crushed,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct GameState {
+    pub regions: [Region; RegionId::COUNT],
+    pub columns: Vec<Column>,
+    pub grain: i32,
+    pub arms: i32,
+    pub legitimacy: i32,
+    pub month: u32,
+    pub orders: i32,
+    pub phase: Phase,
+    pub outcome: Option<Outcome>,
+    pub roman_losses: i32,
+    pub rebel_losses: i32,
+    /// What happened, by month.
+    pub log: Vec<(u32, String)>,
+    /// Every place fighting happened, in order. The view watches it grow.
+    pub clashes: Vec<RegionId>,
+    pub(crate) next_column: u32,
+}
+
+impl Default for GameState {
+    fn default() -> Self {
+        let region = |fighters, support, garrison, tunnels| Region {
+            fighters,
+            exposure: 0,
+            tunnels,
+            support,
+            garrison,
+            free: false,
+            acted: false,
+        };
+        Self {
+            regions: [
+                region(0, 1, 12, 0),
+                region(4, 4, 4, 1),
+                region(6, 4, 3, 0),
+                region(0, 2, 12, 0),
+                region(2, 3, 5, 0),
+                region(2, 3, 3, 0),
+            ],
+            columns: vec![Column {
+                id: ColumnId(0),
+                strength: 8,
+                at: RegionId::Jerusalem,
+                moved: false,
+                done: false,
+            }],
+            grain: 8,
+            arms: 5,
+            legitimacy: 0,
+            month: 1,
+            orders: ORDERS,
+            phase: Phase::Rebels,
+            outcome: None,
+            roman_losses: 0,
+            rebel_losses: 0,
+            log: vec![(1, "Hadrian has left the East. The time has come.".into())],
+            clashes: vec![],
+            next_column: 1,
+        }
+    }
+}
+
+impl GameState {
+    pub fn region(&self, r: RegionId) -> &Region {
+        &self.regions[r.idx()]
+    }
+
+    pub(crate) fn region_mut(&mut self, r: RegionId) -> &mut Region {
+        &mut self.regions[r.idx()]
+    }
+
+    pub fn column(&self, id: ColumnId) -> Option<&Column> {
+        self.columns.iter().find(|c| c.id == id)
+    }
+
+    pub(crate) fn say(&mut self, s: impl Into<String>) {
+        self.log.push((self.month, s.into()));
+    }
+
+    pub fn fighters(&self) -> i32 {
+        self.regions.iter().map(|r| r.fighters).sum()
+    }
+
+    pub fn upkeep(&self) -> i32 {
+        (self.fighters() + 4) / 5
+    }
+
+    fn free(&self) -> impl Iterator<Item = RegionId> {
+        RegionId::ALL.into_iter().filter(|&r| self.region(r).free)
+    }
+
+    pub fn grain_income(&self) -> i32 {
+        self.free().map(RegionId::fertility).sum()
+    }
+
+    pub fn legitimacy_income(&self) -> i32 {
+        self.free().map(RegionId::prestige).sum()
+    }
+
+    /// The strongest column in or next to a region.
+    pub fn ambush_target(&self, r: RegionId) -> Option<&Column> {
+        self.columns
+            .iter()
+            .filter(|c| c.at.distance(r) <= 1)
+            .max_by_key(|c| (c.strength, std::cmp::Reverse(c.id.0)))
+    }
+
+    pub fn recruits(&self, r: RegionId) -> i32 {
+        self.region(r).support.min(3).min(self.arms)
+    }
+
+    /// Loss ranges for a rebel attack out of `r`.
+    pub fn odds(&self, r: RegionId, defenders: i32, walls: bool) -> Odds {
+        let reg = self.region(r);
+        let hidden = reg.hidden();
+        let attack = reg.fighters as f32 * if hidden { 1.5 } else { 0.9 };
+        let bite =
+            defenders as f32 * if hidden { 0.6 } else { 1.0 } * if walls { 1.25 } else { 1.0 };
+        let cap = |x: f32, max: i32| (x.round() as i32).min(max);
+        let kills = |x: f32| cap(x, defenders).max(1);
+        Odds {
+            romans: (kills(attack * 0.3), kills(attack * 0.55)),
+            rebels: (
+                cap(bite * 0.15, reg.fighters),
+                cap(bite * 0.4, reg.fighters),
+            ),
+        }
+    }
+
+    /// How badly the Romans want a region, judging only by what they can see.
+    pub fn alarm(&self, r: RegionId) -> i32 {
+        let reg = self.region(r);
+        if reg.exposure < 2 && reg.garrison > 0 {
+            return 0;
+        }
+        reg.exposure * 2 + if reg.free { 4 } else { 0 } + i32::from(reg.garrison == 0)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Odds {
+    pub romans: (i32, i32),
+    pub rebels: (i32, i32),
+}
