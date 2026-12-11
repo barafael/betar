@@ -2,7 +2,7 @@
 //! plains, the hill country, and the desert falling to the Dead Sea in the east.
 
 use crate::lowpoly::{Lp, Rgb, hash};
-use betar_rules::{ROADS, RegionId};
+use betar_rules::{ROADS, RegionId, TRACKS};
 use bevy::tasks::ComputeTaskPool;
 use bevy::{platform::collections::HashMap, prelude::*};
 use std::sync::OnceLock;
@@ -129,6 +129,7 @@ pub fn region_pos(r: RegionId) -> Vec3 {
         RegionId::Jerusalem => Vec3::new(8.0, 2.1, -11.0),
         RegionId::Herodium => Vec3::new(11.0, 1.3, 15.0),
         RegionId::EinGedi => Vec3::new(24.6, 0.1, 26.0),
+        RegionId::BethHoron => Vec3::new(-4.0, 1.6, -14.0),
     }
 }
 
@@ -201,6 +202,7 @@ fn open_height(x: f32, z: f32) -> f32 {
         let k = 1.0 - smooth(2.2, 4.6, c.xz().distance(Vec2::new(x, z)));
         h += (c.y - h) * k;
     }
+    h += pass_walls(x, z);
     // Banks high enough to hold the Sea of Galilee.
     let g = galilee(x, z);
     h += (h.max(0.4) - h) * (1.0 - smooth(1.8, 3.0, g));
@@ -214,6 +216,18 @@ fn open_height(x: f32, z: f32) -> f32 {
     h += (-1.5 - h) * (1.0 - smooth(0.85, 1.1, s));
     // Rise from the sea without a step.
     h * smooth(-0.1, 1.2, d)
+}
+
+/// The ascent of Beth Horon: two ridges close in on the road to Jerusalem.
+fn pass_walls(x: f32, z: f32) -> f32 {
+    let c = region_pos(RegionId::BethHoron).xz();
+    let dir =
+        (region_pos(RegionId::Jerusalem).xz() - region_pos(RegionId::Caesarea).xz()).normalize();
+    let q = Vec2::new(x, z) - c;
+    let (along, across) = (q.dot(dir), q.dot(dir.perp()).abs());
+    let ridge = smooth(1.5, 2.8, across) * (1.0 - smooth(4.2, 7.5, across));
+    let length = (-(along / 5.5).powi(2)).exp();
+    2.0 * ridge * length * (0.75 + 0.5 * noise(x * 0.7 + 3.0, z * 0.7))
 }
 
 /// Height of the ground, exactly as drawn.
@@ -490,10 +504,13 @@ pub fn road(a: RegionId, b: RegionId) -> Vec<Vec2> {
         .collect()
 }
 
+/// The roads, and fainter and narrower, the hill tracks.
 pub fn roads_mesh() -> Mesh {
     const ACROSS: [f32; 5] = [-0.18, -0.09, 0.0, 0.09, 0.18];
     let mut lp = Lp::default();
-    for (a, b) in ROADS {
+    let links = ROADS.iter().map(|&l| (l, 1.0, [0.86, 0.79, 0.66]));
+    let tracks = TRACKS.iter().map(|&l| (l, 0.45, [0.80, 0.70, 0.55]));
+    for ((a, b), narrow, color) in links.chain(tracks) {
         let mut last: Option<Vec<u32>> = None;
         for w in road(a, b).windows(2) {
             let [a, b] = [a, b].map(|r| region_pos(r).xz().distance(w[0]));
@@ -508,11 +525,11 @@ pub fn roads_mesh() -> Mesh {
             let row: Vec<u32> = ACROSS
                 .iter()
                 .map(|&k| {
-                    let p = w[0] + side * k * wide;
+                    let p = w[0] + side * k * wide * narrow;
                     // The outer edges dip into the ground.
                     let lift = if k.abs() > 0.15 { -0.02 } else { 0.05 };
                     let at = ground(p.x, p.y) + Vec3::Y * lift;
-                    lp.vert(at, normal(p.x, p.y), lit([0.86, 0.79, 0.66], p.x, p.y))
+                    lp.vert(at, normal(p.x, p.y), lit(color, p.x, p.y))
                 })
                 .collect();
             if let Some(old) = last {
@@ -564,7 +581,11 @@ pub fn scatter() -> Vec<Scatter> {
     /// What stands where, how it is built, and its seed.
     type Thing = (Transform, fn(&mut Lp, u32), u32);
     let mut tiles: HashMap<(i32, i32), Vec<Thing>> = HashMap::default();
-    let roads: Vec<_> = ROADS.iter().map(|&(a, b)| road(a, b)).collect();
+    let roads: Vec<_> = ROADS
+        .iter()
+        .chain(&TRACKS)
+        .map(|&(a, b)| road(a, b))
+        .collect();
     let villages = villages();
     for n in 0..115_000u32 {
         let r = |k: u32| hash(n * 8 + k);

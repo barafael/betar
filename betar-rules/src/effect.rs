@@ -80,6 +80,8 @@ pub enum RuleError {
     NoSupport,
     #[error("No column within reach")]
     NoColumn,
+    #[error("The column is safe behind the walls of a garrisoned town")]
+    BehindWalls,
     #[error("No garrison here")]
     NoGarrison,
     #[error("A column protects the garrison")]
@@ -179,7 +181,11 @@ fn check(s: &GameState, r: RegionId, order: Order) -> Result<(), RuleError> {
             ok(s.recruits(r) > 0, NoRecruits)
         }
         Order::Requisition => ok(reg.support > 0, NoSupport),
-        Order::Ambush => ok(s.ambush_target(r).is_some(), NoColumn),
+        Order::Ambush => {
+            let near = s.columns.iter().any(|c| c.at == r || c.at.borders(r));
+            ok(near, NoColumn)?;
+            ok(s.ambush_target(r).is_some(), BehindWalls)
+        }
         Order::Storm => {
             ok(reg.garrison > 0, NoGarrison)?;
             ok(s.columns.iter().all(|c| c.at != r), GarrisonProtected)?;
@@ -191,7 +197,7 @@ fn check(s: &GameState, r: RegionId, order: Order) -> Result<(), RuleError> {
             ok(s.silver >= MINT_COST, NoSilver)
         }
         Order::March { to, count } => {
-            ok(r.borders(to), TooFar)?;
+            ok(r.reaches(to), TooFar)?;
             ok((1..=reg.fighters).contains(&count), NotEnoughFighters)
         }
     }
@@ -483,7 +489,7 @@ fn sweep(s: &mut GameState, i: usize, [search, rebel_roll, roman_roll]: [Roll; 3
 
 /// Strength of the reinforcements landing at the end of a month, if any.
 pub fn reinforcements(month: u32) -> Option<i32> {
-    month.is_multiple_of(3).then_some(7 + month as i32 / 2)
+    month.is_multiple_of(2).then_some(6 + month as i32 * 2 / 3)
 }
 
 fn end_month(s: &mut GameState) {

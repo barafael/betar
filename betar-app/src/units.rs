@@ -127,24 +127,27 @@ fn load(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
 
 /// Offsets from a region's center.
 fn rebel_spot(r: RegionId) -> Vec2 {
-    if r == RegionId::EinGedi {
-        Vec2::new(-2.6, 2.3)
-    } else {
-        Vec2::new(-1.3, 3.0)
+    match r {
+        RegionId::EinGedi => Vec2::new(-2.6, 2.3),
+        // Up on the heights over the road.
+        RegionId::BethHoron => Vec2::new(-0.6, 2.9),
+        _ => Vec2::new(-1.3, 3.0),
     }
 }
 
 fn column_spot(r: RegionId) -> Vec2 {
-    if r == RegionId::EinGedi {
-        Vec2::new(-0.2, 3.2)
-    } else {
-        Vec2::new(1.8, 2.9)
+    match r {
+        RegionId::EinGedi => Vec2::new(-0.2, 3.2),
+        // Down on the road in the defile.
+        RegionId::BethHoron => Vec2::new(0.6, 0.3),
+        _ => Vec2::new(1.8, 2.9),
     }
 }
 
 fn garrison_spot(r: RegionId) -> Vec2 {
     match r {
         RegionId::EinGedi => Vec2::new(1.5, 0.9),
+        RegionId::BethHoron => Vec2::new(0.0, -1.5),
         _ => Vec2::new(2.85, 0.6),
     }
 }
@@ -153,6 +156,7 @@ fn flag_spot(r: RegionId) -> Vec2 {
     match r {
         RegionId::EinGedi => Vec2::new(0.7, 2.1),
         RegionId::Shephelah => Vec2::new(0.2, 1.6),
+        RegionId::BethHoron => Vec2::new(-1.3, -1.2),
         _ => Vec2::new(0.4, 2.7),
     }
 }

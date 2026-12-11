@@ -138,6 +138,7 @@ impl Default for GameState {
                 region(0, 2, 12, 0),
                 region(2, 3, 5, 0),
                 region(2, 3, 3, 0),
+                region(0, 2, 2, 0),
             ],
             columns: vec![Column {
                 id: ColumnId(0),
@@ -209,11 +210,13 @@ impl GameState {
         self.free().map(RegionId::prestige).sum()
     }
 
-    /// The strongest column in or next to a region.
+    /// The strongest column in or next to a region, unless it is safe behind
+    /// the walls of a garrisoned place.
     pub fn ambush_target(&self, r: RegionId) -> Option<&Column> {
         self.columns
             .iter()
             .filter(|c| c.at == r || c.at.borders(r))
+            .filter(|c| self.region(c.at).garrison == 0)
             .max_by_key(|c| (c.strength, std::cmp::Reverse(c.id.0)))
     }
 
@@ -225,7 +228,14 @@ impl GameState {
     pub fn odds(&self, r: RegionId, defenders: i32, walls: bool) -> Odds {
         let reg = self.region(r);
         let hidden = reg.hidden();
-        let attack = reg.fighters as f32 * if hidden { 1.5 } else { 0.9 };
+        let surprise = if !hidden {
+            0.9
+        } else if r.is_pass() && reg.tunnels >= 2 {
+            2.0
+        } else {
+            1.5
+        };
+        let attack = reg.fighters as f32 * surprise;
         let bite =
             defenders as f32 * if hidden { 0.6 } else { 1.0 } * if walls { 1.6 } else { 1.0 };
         let cap = |x: f32, max: i32| (x.round() as i32).min(max);

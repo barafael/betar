@@ -127,7 +127,7 @@ fn balance() {
     }
     assert_eq!(won[0], 0, "hiding forever must not win");
     assert!(won[2] > won[1] * 2, "judgment must beat recklessness");
-    assert!((90..=240).contains(&won[2]), "winnable, but not a given");
+    assert!((30..=105).contains(&won[2]), "winnable, but not a given");
 }
 
 /// The seed and the record reproduce the game, also after a trip through text.
@@ -200,7 +200,7 @@ fn options(s: &GameState) -> Vec<Option<(RegionId, Order)>> {
         ];
         let f = s.region(r).fighters;
         let marches = r
-            .neighbors()
+            .paths()
             .flat_map(|to| [f, f / 2].map(|count| Order::March { to, count }));
         for o in simple.into_iter().chain(marches) {
             if ok(s, r, o) && !all.contains(&Some((r, o))) {

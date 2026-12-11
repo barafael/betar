@@ -30,7 +30,6 @@ fn setup(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>
         unlit: true,
         alpha_mode: AlphaMode::Blend,
         cull_mode: None::<Face>,
-        depth_bias: 50.0,
         ..default()
     })));
 }

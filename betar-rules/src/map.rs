@@ -1,4 +1,4 @@
-//! The map: six regions and the roads between them.
+//! The map: seven regions, the roads between them, and the tracks only rebels use.
 
 use serde::{Deserialize, Serialize};
 
@@ -10,13 +10,15 @@ pub enum RegionId {
     Jerusalem,
     Herodium,
     EinGedi,
+    BethHoron,
 }
 
 use RegionId::*;
 
-pub const ROADS: [(RegionId, RegionId); 8] = [
+pub const ROADS: [(RegionId, RegionId); 9] = [
     (Caesarea, Shephelah),
-    (Caesarea, Jerusalem),
+    (Caesarea, BethHoron),
+    (BethHoron, Jerusalem),
     (Shephelah, Betar),
     (Jerusalem, Betar),
     (Jerusalem, Herodium),
@@ -25,9 +27,27 @@ pub const ROADS: [(RegionId, RegionId); 8] = [
     (Shephelah, Herodium),
 ];
 
+/// Hill tracks: rebels can march along them, columns cannot follow.
+pub const TRACKS: [(RegionId, RegionId); 1] = [(Betar, BethHoron)];
+
+/// The other ends of the links that touch `r`.
+fn ends(links: &[(RegionId, RegionId)], r: RegionId) -> impl Iterator<Item = RegionId> + '_ {
+    links.iter().filter_map(move |&(a, b)| {
+        if a == r {
+            Some(b)
+        } else if b == r {
+            Some(a)
+        } else {
+            None
+        }
+    })
+}
+
 impl RegionId {
-    pub const COUNT: usize = 6;
-    pub const ALL: [Self; Self::COUNT] = [Caesarea, Shephelah, Betar, Jerusalem, Herodium, EinGedi];
+    pub const COUNT: usize = 7;
+    pub const ALL: [Self; Self::COUNT] = [
+        Caesarea, Shephelah, Betar, Jerusalem, Herodium, EinGedi, BethHoron,
+    ];
 
     pub fn idx(self) -> usize {
         self as usize
@@ -41,6 +61,7 @@ impl RegionId {
             Jerusalem => "Jerusalem",
             Herodium => "Herodium",
             EinGedi => "Ein Gedi",
+            BethHoron => "Beth Horon",
         }
     }
 
@@ -52,6 +73,7 @@ impl RegionId {
             Jerusalem => "The ruined holy city, now the camp of Legio X Fretensis.",
             Herodium => "Herod's palace-fortress inside an artificial mountain.",
             EinGedi => "Palm oasis on the Dead Sea, famous for its dates and balsam.",
+            BethHoron => "The steep ascent to Jerusalem. Here the rebels of 66 destroyed a legion.",
         }
     }
 
@@ -60,7 +82,7 @@ impl RegionId {
         match self {
             Caesarea | Shephelah => 3,
             Betar | EinGedi => 2,
-            Jerusalem | Herodium => 1,
+            Jerusalem | Herodium | BethHoron => 1,
         }
     }
 
@@ -69,20 +91,27 @@ impl RegionId {
         if self == Jerusalem { 2 } else { 1 }
     }
 
+    /// The places one road away: where columns go, and where an ambush reaches.
     pub fn neighbors(self) -> impl Iterator<Item = RegionId> {
-        ROADS.iter().filter_map(move |&(a, b)| {
-            if a == self {
-                Some(b)
-            } else if b == self {
-                Some(a)
-            } else {
-                None
-            }
-        })
+        ends(&ROADS, self)
     }
 
     pub fn borders(self, other: RegionId) -> bool {
         self.neighbors().any(|n| n == other)
+    }
+
+    /// The places rebels can march to: by road, or by hill track.
+    pub fn paths(self) -> impl Iterator<Item = RegionId> {
+        self.neighbors().chain(ends(&TRACKS, self))
+    }
+
+    pub fn reaches(self, other: RegionId) -> bool {
+        self.paths().any(|n| n == other)
+    }
+
+    /// A defile, where bands dug into the heights strike twice as hard.
+    pub fn is_pass(self) -> bool {
+        self == BethHoron
     }
 
     /// Grain that can be seized here at once.

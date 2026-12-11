@@ -36,6 +36,7 @@ pub fn mesh(r: RegionId) -> Mesh {
         RegionId::Jerusalem => jerusalem(&mut l),
         RegionId::Herodium => herodium(&mut l),
         RegionId::EinGedi => ein_gedi(&mut l),
+        RegionId::BethHoron => beth_horon(&mut l),
     }
     l.build()
 }
@@ -682,4 +683,37 @@ fn ein_gedi(l: &mut Lp) {
         l.at(t, |l| if i % 5 == 0 { bush(l, i) } else { palm(l, i) });
     }
     l.at(put(2.0, 1.4, 0.), |l| rocks(l, 2));
+}
+
+/// Upper and lower Beth Horon on the road, and a Roman road station between.
+fn beth_horon(l: &mut Lp) {
+    // The road climbs from the lower village (west) to the upper one (east).
+    for (x, z, yaw, s, color) in [
+        (-2.3, 0.6, 0.2, 0.7, MUDBRICK),
+        (-2.9, -0.3, -0.3, 0.6, MUDBRICK),
+        (-1.7, -0.5, 0.5, 0.65, LIMESTONE),
+        (2.0, -0.6, 0.1, 0.7, LIMESTONE),
+        (2.7, 0.3, -0.4, 0.65, LIMESTONE),
+        (2.2, 0.9, 0.9, 0.6, MUDBRICK),
+    ] {
+        house(l, x, z, yaw, s, color);
+    }
+    // The station: a small walled yard with a watchtower over the road.
+    let h = 0.5;
+    for (a, b) in [
+        (v(-0.6, 0., -1.0), v(0.6, 0., -1.0)),
+        (v(0.6, 0., -1.0), v(0.6, 0., -2.0)),
+        (v(0.6, 0., -2.0), v(-0.6, 0., -2.0)),
+        (v(-0.6, 0., -2.0), v(-0.6, 0., -1.0)),
+    ] {
+        wall(l, a, b, h, WALL);
+    }
+    tower(l, v(-0.6, 0., -1.0), 0.42, 1.5, WALL);
+    l.cuboid(v(0.15, 0., -1.5), v(0.5, 0.35, 0.4), TILE);
+    // Scrub on the slopes.
+    for k in 0..7u32 {
+        let x = -2.6 + 0.85 * k as f32;
+        let z = if k % 2 == 0 { 2.0 } else { -2.6 };
+        l.at(Transform::from_xyz(x, 0., z), |l| bush(l, k + 60));
+    }
 }

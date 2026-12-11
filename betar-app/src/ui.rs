@@ -469,13 +469,13 @@ fn region_panel(mut contexts: EguiContexts, mut session: ResMut<Session>) {
                             }
                         });
                         let can_march = r
-                            .neighbors()
+                            .paths()
                             .any(|to| preview(s, r, Order::March { to, count: 1 }).is_ok());
                         if can_march {
                             ui.separator();
                             ui.vertical_centered(|ui| ui.label(bold("March to", 16.0)));
                             ui.spacing_mut().interact_size.y = 28.0;
-                            for to in r.neighbors() {
+                            for to in r.paths() {
                                 ui.horizontal(|ui| {
                                     ui.add_sized(
                                         [120.0, 28.0],
