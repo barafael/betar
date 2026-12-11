@@ -19,6 +19,10 @@ pub enum Why {
     Rest,
     /// Nothing to see: on patrol.
     Patrol,
+    /// Going to meet the supply train.
+    Escort,
+    /// Hauling grain and arms to Jerusalem.
+    Haul,
 }
 
 impl Why {
@@ -30,6 +34,8 @@ impl Why {
             Why::Charge => "straight at the rebels in plain sight".into(),
             Why::Rest => "to rest behind the walls".into(),
             Why::Patrol => "on patrol".into(),
+            Why::Escort => "to meet the supply train".into(),
+            Why::Haul => "with grain and arms for Jerusalem".into(),
         }
     }
 }
@@ -64,6 +70,45 @@ fn sign(s: &GameState, from: RegionId) -> Option<RegionId> {
         .max_by_key(|&r| (s.region(r).exposure + s.region(r).noise, r == from))
 }
 
+/// The scenario's Romans: the train keeps to its schedule; the legion goes to
+/// meet it, unless something loud calls it away first.
+fn convoy(
+    s: &GameState,
+    c: Column,
+    route: [RegionId; 4],
+    meet: [RegionId; 4],
+    sweep: Effect,
+) -> (Column, Effect, Why) {
+    let m = (s.month as usize).min(route.len() - 1);
+    let column = c.id;
+    let step = |to: RegionId| {
+        let next = c.at.neighbors().min_by_key(|n| n.distance(to));
+        next.expect("every region has a road")
+    };
+    if c.kind == Kind::Train {
+        return if route[m] == c.at {
+            (c, Effect::Wait { column }, Why::Haul)
+        } else {
+            let to = step(route[m]);
+            (c, Effect::MoveColumn { column, to }, Why::Haul)
+        };
+    }
+    let loud = RegionId::ALL
+        .into_iter()
+        .filter(|&r| s.region(r).noise >= 2)
+        .max_by_key(|&r| s.region(r).noise * 100 - c.at.distance(r));
+    let (goal, why) = match loud {
+        Some(r) => (r, Why::Chase(r)),
+        None => (meet[m], Why::Escort),
+    };
+    if goal == c.at {
+        let why = if loud.is_some() { Why::Search } else { why };
+        return (c, sweep, why);
+    }
+    let to = step(goal);
+    (c, Effect::MoveColumn { column, to }, why)
+}
+
 /// What the next column to act will do, and why.
 pub fn decide(s: &GameState) -> Option<(Column, Effect, Why)> {
     let ready = |c: &&Column| !c.done && (!c.moved || s.region(c.at).in_plain_sight());
@@ -75,6 +120,9 @@ pub fn decide(s: &GameState) -> Option<(Column, Effect, Why)> {
     };
     if c.moved {
         return Some((c, sweep, Why::Charge));
+    }
+    if let Goal::Train { route, meet } = s.goal {
+        return Some(convoy(s, c, route, meet, sweep));
     }
     // A battered column rests behind walls first.
     if c.strength < 4 && s.region(c.at).garrison > 3 {

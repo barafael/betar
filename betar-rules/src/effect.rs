@@ -57,6 +57,10 @@ pub enum Effect {
     RestColumn {
         column: ColumnId,
     },
+    /// Stay put for the month.
+    Wait {
+        column: ColumnId,
+    },
     /// Search a region and fight what is found. Rolls: search, rebel losses, Roman losses.
     Sweep {
         column: ColumnId,
@@ -242,12 +246,16 @@ pub fn apply_effect(s: &mut GameState, effect: &Effect) -> Result<(), RuleError>
             if !c.at.borders(to) {
                 return Err(RuleError::TooFar);
             }
-            let (from, strength) = (c.at, c.strength);
+            let (from, strength, kind) = (c.at, c.strength, c.kind);
             c.at = to;
             c.moved = true;
             if let Some(why) = why {
+                let who = match kind {
+                    Kind::Train => format!("The supply train of {strength} rolls"),
+                    Kind::Legion => format!("A column of {strength} marches"),
+                };
                 s.say(format!(
-                    "A column of {strength} marches from {} to {}, {}.",
+                    "{who} from {} to {}, {}.",
                     from.name(),
                     to.name(),
                     why.told()
@@ -263,6 +271,10 @@ pub fn apply_effect(s: &mut GameState, effect: &Effect) -> Result<(), RuleError>
                 return Err(RuleError::AlreadyActed);
             }
             s.columns[i].strength += 2;
+            s.columns[i].done = true;
+        }
+        Effect::Wait { column } => {
+            let i = ready_column(s, column)?;
             s.columns[i].done = true;
         }
         Effect::Sweep { column, rolls } => {
@@ -433,11 +445,19 @@ fn rebel_order(s: &mut GameState, r: RegionId, order: Order, rolls: [Roll; 2]) {
 }
 
 fn remove_dead_columns(s: &mut GameState) {
-    let before = s.columns.len();
+    let dead: Vec<Kind> = s
+        .columns
+        .iter()
+        .filter(|c| c.strength <= 0)
+        .map(|c| c.kind)
+        .collect();
     s.columns.retain(|c| c.strength > 0);
-    for _ in s.columns.len()..before {
+    for kind in dead {
         s.legitimacy += 2;
-        s.say("A Roman column is wiped out! +2 legitimacy");
+        s.say(match kind {
+            Kind::Train => "The trap closes: the supply train burns! +2 legitimacy",
+            Kind::Legion => "A Roman column is wiped out! +2 legitimacy",
+        });
     }
 }
 
@@ -525,17 +545,31 @@ fn land(s: &mut GameState, strength: i32, at: RegionId) {
         at,
         moved: false,
         done: false,
+        kind: Kind::Legion,
     });
 }
 
 fn end_month(s: &mut GameState) {
-    if let Some(strength) = reinforcements(s.month) {
+    let war = s.goal == Goal::War;
+    if let Some(t) = s.train().filter(|t| t.at.is_pass()) {
+        let at = t.at;
+        let guarded = s
+            .columns
+            .iter()
+            .any(|c| c.kind == Kind::Legion && c.at == at);
+        s.say(if guarded {
+            "The legion stands over the train in the pass."
+        } else {
+            "The train is alone in the pass."
+        });
+    }
+    if let Some(strength) = reinforcements(s.month).filter(|_| war) {
         land(s, strength, RegionId::Caesarea);
         s.say(format!(
             "A fresh column of {strength} bands lands at Caesarea."
         ));
     }
-    if s.month + 1 == SEVERUS {
+    if war && s.month + 1 == SEVERUS {
         land(s, SEVERUS_STRENGTH, RegionId::Caesarea);
         land(s, SEVERUS_STRENGTH, RegionId::Jerusalem);
         s.say(format!(
@@ -607,6 +641,18 @@ fn end_month(s: &mut GameState) {
 }
 
 fn check_end(s: &mut GameState) {
+    if let Goal::Train { route, .. } = s.goal {
+        let end = route[route.len() - 1];
+        s.outcome = match s.train() {
+            None => Some(Outcome::Seized {
+                clean: s.rebel_losses <= 2 && s.region(RegionId::Betar).hidden(),
+            }),
+            Some(t) if t.at == end => Some(Outcome::Escaped),
+            _ if s.fighters() <= 0 => Some(Outcome::Crushed),
+            _ => None,
+        };
+        return;
+    }
     s.outcome = if s.legitimacy >= TARGET {
         Some(Outcome::Established)
     } else if s.fighters() <= 0 {

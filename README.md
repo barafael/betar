@@ -4,6 +4,9 @@ A prototype of a 3D strategy game about the Bar Kokhba revolt (132-136 CE), in R
 You lead the rebels; the Romans march on whatever they can see.
 
     cargo run -p betar-app
+    cargo run -p betar-app -- --scenario beth-horon
+
+The second is a three-month puzzle: destroy a supply train in the pass of Beth Horon. It can also be chosen from the opening dialog.
 
 | | |
 |---|---|
@@ -16,4 +19,8 @@ The balance test plays 300 games with each of three simple bots:
 
     cargo test -p betar-rules balance -- --nocapture
 
-For a look without playing: `betar --shot out.png [--months 3] [--select Betar]`.
+Two slower tests, run in release mode: `skill` measures a lookahead player that tries every order and plays each out (win rate, winning month, order mix, how often its orders turn a column), and `solve_beth_horon` searches every line of the scenario to check that it can be won cleanly, but not without a feint or a march:
+
+    cargo test --release -p betar-rules -- --ignored --nocapture
+
+For a look without playing: `betar --shot out.png [--months 3] [--select Betar] [--scenario beth-horon]`.

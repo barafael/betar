@@ -5,8 +5,9 @@ use crate::session::Session;
 use crate::terrain::{BUILD, region_pos};
 use crate::units::ColumnView;
 use betar_rules::{
-    Holder, MAX_EXPOSURE, MAX_NOISE, MAX_SUPPORT, MAX_TUNNELS, MINT_COST, MONTHS, ORDERS, Order,
-    Outcome, Phase, RegionId, SEVERUS, STARVING, TARGET, Why, preview, reinforcements, rome,
+    Goal, Holder, Kind, MAX_EXPOSURE, MAX_NOISE, MAX_SUPPORT, MAX_TUNNELS, MINT_COST, MONTHS,
+    ORDERS, Order, Outcome, Phase, RegionId, SEVERUS, STARVING, TARGET, Why, preview,
+    reinforcements, rome,
 };
 use bevy::prelude::*;
 use bevy_egui::{
@@ -50,7 +51,7 @@ impl Plugin for UiPlugin {
             EguiPrimaryContextPass,
             (
                 style,
-                (labels, top_bar, region_panel, chronicle, dialogs)
+                (labels, top_bar, strip, region_panel, chronicle, dialogs)
                     .chain()
                     .run_if(resource_exists::<FontsReady>),
             )
@@ -228,12 +229,17 @@ fn labels(
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 5.0;
-                                ui.label(bold(c.strength.to_string(), 16.0).color(Color32::WHITE));
+                                let what = match c.kind {
+                                    Kind::Train => format!("{} train", c.strength),
+                                    Kind::Legion => c.strength.to_string(),
+                                };
+                                ui.label(bold(what, 16.0).color(Color32::WHITE));
                                 let plan = intents.iter().find(|i| i.column == c.id);
                                 if let Some(plan) = plan {
                                     let what = match plan.to {
                                         Some(to) => format!("to {}", to.name()),
                                         None if plan.why == Why::Rest => "rests".into(),
+                                        None if plan.why == Why::Haul => "waits".into(),
                                         None => "searches".into(),
                                     };
                                     ui.add(
@@ -305,15 +311,21 @@ fn top_bar(mut contexts: EguiContexts, mut session: ResMut<Session>) {
                 ui.spacing_mut().interact_size.y = 30.0;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 7.0;
-                    ui.label(bold(
-                        format!("Month {} of {MONTHS}", s.month.min(MONTHS)),
-                        19.0,
-                    ));
+                    let last = s.last_month();
+                    ui.label(bold(format!("Month {} of {last}", s.month.min(last)), 19.0));
                     ui.separator();
-                    ui.label("Legitimacy");
-                    ui.label(bold(format!("{} / {TARGET}", s.legitimacy), 19.0).color(JUDEAN));
-                    ui.label(RichText::new(signed(s.legitimacy_income())).color(FADED))
-                        .on_hover_text("Each month, from the places where your banner flies");
+                    if let Some(t) = s.train() {
+                        ui.label("Supply train");
+                        ui.label(
+                            bold(format!("{} at {}", t.strength, t.at.name()), 19.0).color(ROMAN),
+                        )
+                        .on_hover_text("Destroy it before it reaches Jerusalem");
+                    } else {
+                        ui.label("Legitimacy");
+                        ui.label(bold(format!("{} / {TARGET}", s.legitimacy), 19.0).color(JUDEAN));
+                        ui.label(RichText::new(signed(s.legitimacy_income())).color(FADED))
+                            .on_hover_text("Each month, from the places where your banner flies");
+                    }
                     ui.separator();
                     ui.label("Grain");
                     ui.label(bold(s.grain.to_string(), 19.0));
@@ -330,13 +342,15 @@ fn top_bar(mut contexts: EguiContexts, mut session: ResMut<Session>) {
                     ui.label(bold(s.arms.to_string(), 19.0))
                         .on_hover_text("Taken from fallen Romans. Recruits need them.");
                     ui.separator();
-                    ui.label("Silver");
-                    ui.label(bold(s.silver.to_string(), 19.0))
-                        .on_hover_text(format!(
-                            "Taken from fallen Romans, and overstruck as your own coins: \
+                    if s.goal == Goal::War {
+                        ui.label("Silver");
+                        ui.label(bold(s.silver.to_string(), 19.0))
+                            .on_hover_text(format!(
+                                "Taken from fallen Romans, and overstruck as your own coins: \
                          minting costs {MINT_COST}."
-                        ));
-                    ui.separator();
+                            ));
+                        ui.separator();
+                    }
                     ui.label("Fighters");
                     ui.label(bold(s.fighters().to_string(), 19.0));
                     ui.separator();
@@ -522,6 +536,34 @@ fn region_panel(mut contexts: EguiContexts, mut session: ResMut<Session>) {
     }
 }
 
+/// This month's orders so far, in the order given.
+fn strip(mut contexts: EguiContexts, session: Res<Session>) {
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    let orders: Vec<_> = session.this_month().collect();
+    if orders.is_empty() || session.state.outcome.is_some() {
+        return;
+    }
+    egui::Area::new(egui::Id::new("strip"))
+        .anchor(Align2::LEFT_TOP, [14.0, 64.0])
+        .interactable(false)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                for (at, order) in orders {
+                    let name = match order {
+                        Order::March { to, count } => format!("{count} march to {}", to.name()),
+                        o => ORDERS_LIST
+                            .iter()
+                            .find(|(x, _, _)| *x == o)
+                            .map_or(String::new(), |(_, n, _)| n.to_string()),
+                    };
+                    paper().inner_margin(egui::vec2(9.0, 3.0)).show(ui, |ui| {
+                        ui.label(RichText::new(format!("{}: {name}", at.name())).size(14.0));
+                    });
+                }
+            });
+        });
+}
+
 fn chronicle(mut contexts: EguiContexts, session: Res<Session>) {
     let Ok(ctx) = contexts.ctx_mut() else { return };
     egui::Area::new(egui::Id::new("chronicle"))
@@ -532,7 +574,8 @@ fn chronicle(mut contexts: EguiContexts, session: Res<Session>) {
                 ui.horizontal(|ui| {
                     ui.label(bold("Chronicle", 18.0));
                     let m = session.state.month;
-                    if (SEVERUS.saturating_sub(4)..SEVERUS).contains(&m) {
+                    let war = session.state.goal == Goal::War;
+                    if war && (SEVERUS.saturating_sub(4)..SEVERUS).contains(&m) {
                         let d = SEVERUS - 1 - m;
                         ui.label(
                             RichText::new(match d {
@@ -542,7 +585,9 @@ fn chronicle(mut contexts: EguiContexts, session: Res<Session>) {
                             .size(14.0)
                             .color(ROMAN),
                         );
-                    } else if let Some(next) = (m..=m + 3).find(|&k| reinforcements(k).is_some()) {
+                    } else if let Some(next) =
+                        (m..=m + 3).find(|&k| war && reinforcements(k).is_some())
+                    {
                         let n = reinforcements(next).unwrap_or(0);
                         ui.label(
                             RichText::new(match next - m {
@@ -596,6 +641,21 @@ fn dialogs(mut contexts: EguiContexts, mut session: ResMut<Session>) {
                 "Severus never offered battle. Valley by valley he starved the country out, and \
                  now his legions dig in around Betar.",
             ),
+            Outcome::Seized { clean: true } => (
+                "The trap closes",
+                "The train burns in the pass. By the time the legion climbs back up, there is \
+                 nothing left but wheel ruts and ashes, and Betar was never seen. Clean.",
+            ),
+            Outcome::Seized { clean: false } => (
+                "The train burns, at a price",
+                "Jerusalem will go hungry this winter. But the cost was high: too many bands lost, \
+                 or Betar seen. A cleaner way exists.",
+            ),
+            Outcome::Escaped => (
+                "The train gets through",
+                "The wagons roll into Jerusalem under the eyes of the legion. Was the legion ever \
+                 drawn away from the pass?",
+            ),
             Outcome::Crushed => (
                 "The revolt is broken",
                 "The last bands are scattered into the desert caves, with their letters and the \
@@ -607,18 +667,50 @@ fn dialogs(mut contexts: EguiContexts, mut session: ResMut<Session>) {
             let s = &session.state;
             ui.label(bold(title, 30.0));
             ui.label(text);
+            let score = match s.goal {
+                Goal::War => format!("Legitimacy {} of {TARGET}. ", s.legitimacy),
+                Goal::Train { .. } => String::new(),
+            };
             ui.label(format!(
-                "Legitimacy {} of {TARGET}. Roman bands lost: {}. Rebel bands lost: {}.",
-                s.legitimacy, s.roman_losses, s.rebel_losses
+                "{score}Roman bands lost: {}. Rebel bands lost: {}.",
+                s.roman_losses, s.rebel_losses
             ));
             again = ui.button(bold("Rise again", 20.0)).clicked();
         });
         if again {
-            *session = Session::new();
+            *session = session.again();
+            session.show_help = false;
+        }
+    } else if session.show_help && session.state.goal != Goal::War {
+        let mut close = false;
+        dialog(ctx, &mut |ui| {
+            ui.label(bold("The Ascent of Beth Horon", 30.0));
+            ui.label(
+                "A supply train of 6 waits at Caesarea with grain and arms for the legion in \
+                 Jerusalem. At the end of month 2 it climbs into the pass of Beth Horon; at the \
+                 end of month 3 it reaches Jerusalem. The legion, a column of 8, will come down \
+                 to meet it in the pass.",
+            );
+            ui.label(bold("Destroy the train before it gets through.", 19.0).color(JUDEAN));
+            ui.label(
+                "A train cannot be ambushed while the legion stands with it, nor behind the \
+                 walls of a garrisoned town. The legion goes after the loudest place it hears of: \
+                 seizing grain, recruiting, storming. Only bands can use the hill track from \
+                 Betar to the pass.",
+            );
+            ui.label(
+                RichText::new(
+                    "Clean: the train destroyed, at most 2 bands lost, and Betar unseen.",
+                )
+                .color(FADED),
+            );
+            close = ui.button(bold("Begin", 20.0)).clicked();
+        });
+        if close || ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
             session.show_help = false;
         }
     } else if session.show_help {
-        let mut close = false;
+        let (mut close, mut puzzle) = (false, false);
         dialog(ctx, &mut |ui| {
             ui.label(bold("Judea, 132 CE", 30.0));
             ui.label(format!(
@@ -655,9 +747,20 @@ fn dialogs(mut contexts: EguiContexts, mut session: ResMut<Session>) {
                 )
                 .color(FADED),
             );
-            close = ui.button(bold("Begin", 20.0)).clicked();
+            ui.horizontal(|ui| {
+                close = ui.button(bold("Begin the war", 20.0)).clicked();
+                if ui
+                    .button(bold("Or: The Ascent of Beth Horon", 17.0))
+                    .on_hover_text("A three-month puzzle: one supply train, one pass")
+                    .clicked()
+                {
+                    puzzle = true;
+                }
+            });
         });
-        if close || ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if puzzle {
+            *session = Session::beth_horon();
+        } else if close || ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
             session.show_help = false;
         }
     }

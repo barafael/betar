@@ -1,7 +1,9 @@
 //! The running game. The state only changes through [`Session::submit`], which
 //! also records the effect; a network layer would hook in there.
 
-use betar_rules::{Dice, Effect, GameState, Order, Phase, RegionId, apply_effect, rome};
+use betar_rules::{
+    Dice, Effect, GameState, Goal, Order, Phase, RegionId, apply_effect, rome, scenario,
+};
 use bevy::prelude::*;
 
 /// Pause between Roman moves, so they can be followed.
@@ -17,17 +19,49 @@ pub struct Session {
 }
 
 impl Session {
+    /// The war, with fresh omens.
     pub fn new() -> Self {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64);
+        Self::with(GameState::new(seed), seed)
+    }
+
+    /// The Ascent of Beth Horon. Rome's omens are fixed; the rebels' dice
+    /// still roll.
+    pub fn beth_horon() -> Self {
+        Self::with(scenario::beth_horon(), 66)
+    }
+
+    fn with(state: GameState, seed: u64) -> Self {
         Self {
-            state: GameState::new(seed),
+            state,
             record: vec![],
             selected: None,
             show_help: true,
             dice: Dice::new(seed),
         }
+    }
+
+    /// The same game again, from the start.
+    pub fn again(&self) -> Self {
+        match self.state.goal {
+            Goal::War => Self::new(),
+            Goal::Train { .. } => Self::beth_horon(),
+        }
+    }
+
+    /// The orders given so far this month.
+    pub fn this_month(&self) -> impl Iterator<Item = (RegionId, Order)> + '_ {
+        let start = self
+            .record
+            .iter()
+            .rposition(|e| matches!(e, Effect::EndRomanPhase))
+            .map_or(0, |i| i + 1);
+        self.record[start..].iter().filter_map(|e| match *e {
+            Effect::Rebel { at, order, .. } => Some((at, order)),
+            _ => None,
+        })
     }
 
     pub fn submit(&mut self, effect: Effect) {
@@ -58,8 +92,16 @@ pub struct SessionPlugin;
 
 impl Plugin for SessionPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(Session::new())
-            .add_systems(Update, play_romans);
+        let args: Vec<String> = std::env::args().collect();
+        let scenario = args
+            .windows(2)
+            .any(|w| w[0] == "--scenario" && w[1] == "beth-horon");
+        app.insert_resource(if scenario {
+            Session::beth_horon()
+        } else {
+            Session::new()
+        })
+        .add_systems(Update, play_romans);
     }
 }
 

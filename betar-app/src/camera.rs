@@ -18,7 +18,7 @@ pub struct CameraPlugin;
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn)
-            .add_systems(Update, (steer, pick));
+            .add_systems(Update, (steer, pick, jolt));
     }
 }
 
@@ -33,6 +33,8 @@ pub struct View {
     pub pitch: f32,
     /// The same four, gliding after them.
     shown: Option<(Vec2, f32, f32, f32)>,
+    /// Seconds left of shaking.
+    shake: f32,
 }
 
 fn spawn(mut commands: Commands) {
@@ -44,6 +46,7 @@ fn spawn(mut commands: Commands) {
             yaw: 0.0,
             pitch: 0.86,
             shown: None,
+            shake: 0.0,
         },
         DistanceFog {
             // Tone mapping darkens fog but not the sky behind it.
@@ -118,6 +121,29 @@ fn steer(
     let target = Vec3::new(s.0.x, 0.8, s.0.y);
     let offset = Quat::from_rotation_y(s.2) * Quat::from_rotation_x(-s.3) * Vec3::Z * s.1;
     *tf = Transform::from_translation(target + offset).looking_at(target, Vec3::Y);
+    if view.shake > 0.0 {
+        let t = time.elapsed_secs();
+        let jolt = Vec3::new((t * 53.0).sin(), (t * 41.0).sin(), (t * 61.0).sin());
+        tf.translation += jolt * view.shake * s.1 * 0.006;
+        view.shake = (view.shake - dt).max(0.0);
+    }
+}
+
+/// The ground shakes when the supply train is hit.
+fn jolt(session: Res<Session>, mut view: Single<&mut View>, mut last: Local<Option<i32>>) {
+    if !session.is_changed() {
+        return;
+    }
+    let now = session.state.train().map(|t| t.strength);
+    let hit = match (*last, now) {
+        (Some(a), Some(b)) => b < a,
+        (Some(_), None) => session.state.goal != betar_rules::Goal::War,
+        _ => false,
+    };
+    if hit {
+        view.shake = 0.7;
+    }
+    *last = now;
 }
 
 /// A click, as opposed to a drag, selects the region under the pointer.

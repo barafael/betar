@@ -27,7 +27,7 @@ pub const SEVERUS_STRENGTH: i32 = 14;
 /// What his patient searches add to the chance of finding the rebels.
 pub const THOROUGH: i32 = 10;
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub struct Region {
     pub fighters: i32,
     /// How clearly the Romans see what happens here, 0..=5.
@@ -82,7 +82,7 @@ pub enum Holder {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub struct ColumnId(pub u32);
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub struct Column {
     pub id: ColumnId,
     pub strength: i32,
@@ -91,24 +91,58 @@ pub struct Column {
     pub moved: bool,
     /// Finished for this month.
     pub done: bool,
+    #[serde(default)]
+    pub kind: Kind,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+/// What a column is.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+pub enum Kind {
+    /// Fighting men.
+    #[default]
+    Legion,
+    /// Wagons of grain and arms on their way to Jerusalem.
+    Train,
+}
+
+/// What the rebels play for.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+pub enum Goal {
+    /// The war: legitimacy enough for a state.
+    #[default]
+    War,
+    /// A scenario: destroy the supply train. It stands at `route[m]` after
+    /// month `m`; the legion meets it at `meet[m]` unless something louder
+    /// calls it away.
+    Train {
+        route: [RegionId; 4],
+        meet: [RegionId; 4],
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Phase {
     Rebels,
     Romans,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Outcome {
     /// The state stands.
     Established,
     /// Time ran out: Betar is besieged.
     Unfinished,
+    /// The train is destroyed; clean if it cost at most 2 bands and Betar
+    /// stayed hidden.
+    Seized {
+        clean: bool,
+    },
+    /// The train reached Jerusalem.
+    Escaped,
     Crushed,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub struct GameState {
     pub regions: [Region; RegionId::COUNT],
     pub columns: Vec<Column>,
@@ -129,6 +163,8 @@ pub struct GameState {
     pub silver: i32,
     /// Where the omens come from.
     pub seed: u64,
+    #[serde(default)]
+    pub goal: Goal,
     pub(crate) next_column: u32,
 }
 
@@ -163,6 +199,7 @@ impl Default for GameState {
                 at: RegionId::Jerusalem,
                 moved: false,
                 done: false,
+                kind: Kind::Legion,
             }],
             grain: 8,
             arms: 5,
@@ -177,6 +214,7 @@ impl Default for GameState {
             clashes: vec![],
             seed: 1,
             silver: 0,
+            goal: Goal::War,
             next_column: 1,
         }
     }
@@ -228,12 +266,19 @@ impl GameState {
     }
 
     /// The strongest column in or next to a region, unless it is safe behind
-    /// the walls of a garrisoned place.
+    /// the walls of a garrisoned place, or a train with a legion to cover it.
     pub fn ambush_target(&self, r: RegionId) -> Option<&Column> {
+        let covered = |c: &Column| {
+            c.kind == Kind::Train
+                && self
+                    .columns
+                    .iter()
+                    .any(|e| e.kind == Kind::Legion && e.at == c.at)
+        };
         self.columns
             .iter()
             .filter(|c| c.at == r || c.at.borders(r))
-            .filter(|c| self.region(c.at).garrison == 0)
+            .filter(|c| self.region(c.at).garrison == 0 && !covered(c))
             .max_by_key(|c| (c.strength, std::cmp::Reverse(c.id.0)))
     }
 
@@ -289,7 +334,19 @@ impl GameState {
 
     /// Severus is in command: Rome searches patiently and closes in.
     pub fn severus(&self) -> bool {
-        self.month >= SEVERUS
+        self.goal == Goal::War && self.month >= SEVERUS
+    }
+
+    /// The last month to be played.
+    pub fn last_month(&self) -> u32 {
+        match self.goal {
+            Goal::War => MONTHS,
+            Goal::Train { route, .. } => route.len() as u32 - 1,
+        }
+    }
+
+    pub fn train(&self) -> Option<&Column> {
+        self.columns.iter().find(|c| c.kind == Kind::Train)
     }
 
     /// Chance in percent that a Roman search of `r` finds the rebels.

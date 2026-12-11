@@ -4,7 +4,7 @@ use crate::air::Paint;
 use crate::lowpoly::{Lp, Rgb, hash};
 use crate::session::Session;
 use crate::terrain::{BUILD, ground, region_pos};
-use betar_rules::{ColumnId, Holder, RegionId};
+use betar_rules::{ColumnId, Holder, Kind, RegionId};
 use bevy::prelude::*;
 
 pub struct UnitsPlugin;
@@ -21,6 +21,7 @@ impl Plugin for UnitsPlugin {
 #[derive(Resource)]
 struct Figures {
     legionary: Handle<Mesh>,
+    wagon: Handle<Mesh>,
     rebel: Handle<Mesh>,
     standard: Handle<Mesh>,
     tunnel: Handle<Mesh>,
@@ -58,6 +59,49 @@ fn legionary() -> Mesh {
     l.cuboid(v(-0.06, 0.1, 0.1), v(0.14, 0.24, 0.025), RED);
     l.cuboid(v(-0.06, 0.2, 0.115), v(0.04, 0.04, 0.02), GOLD);
     l.frustum(v(0.1, 0.05, 0.04), 0.009, 0.005, 0.5, SHAFT);
+    l.build()
+}
+
+/// An ox cart heaped with sacks, facing +z.
+fn wagon() -> Mesh {
+    let mut l = Lp::default();
+    l.cuboid(v(0., 0.1, -0.05), v(0.24, 0.08, 0.4), SHAFT);
+    for (x, z) in [(-0.14, -0.15), (0.14, -0.15)] {
+        let side = Transform::from_xyz(x - 0.015, 0.11, z)
+            .with_rotation(Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2));
+        l.at(side, |l| {
+            l.frustum(Vec3::ZERO, 0.11, 0.11, 0.03, [0.30, 0.20, 0.12])
+        });
+    }
+    for (k, (x, z)) in [(-0.05, -0.15), (0.06, -0.02), (-0.03, 0.08), (0.05, -0.18)]
+        .into_iter()
+        .enumerate()
+    {
+        l.blob(
+            v(x, 0.24, z),
+            v(0.08, 0.07, 0.08),
+            [0.86, 0.78, 0.60],
+            k as u32,
+        );
+    }
+    l.cuboid(v(0., 0.12, 0.22), v(0.02, 0.02, 0.16), SHAFT);
+    l.blob(
+        v(0., 0.15, 0.36),
+        v(0.07, 0.07, 0.13),
+        [0.55, 0.42, 0.30],
+        7,
+    );
+    l.blob(
+        v(0., 0.19, 0.5),
+        v(0.04, 0.045, 0.05),
+        [0.45, 0.33, 0.24],
+        8,
+    );
+    for x in [-0.04, 0.04] {
+        for z in [0.28, 0.44] {
+            l.cuboid(v(x, 0., z), v(0.025, 0.1, 0.025), [0.45, 0.33, 0.24]);
+        }
+    }
     l.build()
 }
 
@@ -116,6 +160,7 @@ fn load(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     puff.blob(Vec3::ZERO, Vec3::splat(0.25), [0.80, 0.70, 0.54], 3);
     commands.insert_resource(Figures {
         legionary: meshes.add(legionary()),
+        wagon: meshes.add(wagon()),
         rebel: meshes.add(rebel()),
         standard: meshes.add(standard()),
         tunnel: meshes.add(tunnel()),
@@ -315,6 +360,16 @@ fn sync_columns(
                     Transform::from_xyz(x, 0.0, z),
                 ));
             };
+            if c.kind == Kind::Train {
+                for k in 0..(c.strength + 1) / 2 {
+                    add(
+                        &figures.wagon,
+                        (k % 2) as f32 * 0.32 - 0.16,
+                        -0.62 * (k / 2) as f32,
+                    );
+                }
+                return;
+            }
             add(&figures.standard, 0.0, 0.3);
             for k in 0..c.strength.min(15) {
                 add(

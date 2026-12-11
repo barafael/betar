@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 pub struct Roll(u8);
 
 impl Roll {
+    /// A roll of `percent`, at most 99.
+    pub const fn new(percent: u8) -> Self {
+        Roll(if percent > 99 { 99 } else { percent })
+    }
+
     pub fn percent(self) -> i32 {
         i32::from(self.0.min(99))
     }

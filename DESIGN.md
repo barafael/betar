@@ -1043,3 +1043,70 @@ tested on its own.
   intended line fails.
 - §5.7 and §7.3: the scenario has millions of clean solutions, several without
   a feint (§10.3). Use concept constraints instead of uniqueness (§10.4).
+
+# Part III: What was built
+
+Part II's plan (§14) was carried out in seven steps, one commit each. The
+numbers below come from `cargo test --release -p betar-rules -- --ignored`.
+
+## 16. What changed
+
+1. **Yardstick.** The lookahead bot is the `skill` test. Its playouts draw
+   fresh omens for the months to come: a player knows this month's, not the
+   next. Before that fix it saw Rome's future dice and won more.
+2. **Telegraph.** Rome's dice are omens drawn from the game's seed and the
+   month. `rome::forecast` is exact, and is drawn as chevrons on the roads and
+   as the plan on each column's label. The log gives each march's reason. A
+   search says whether it *would* find you. An ambush from hiding has a sure
+   result: the middle of the Roman losses, the least of the rebels'.
+3. **Hunger.** An ambush cuts the supply of the place around the column, and a
+   cut garrison loses 2 at the end of the month. Only garrisons of 3 or fewer
+   can be stormed, behind stronger walls (×1.6). Coins cost 2 silver, which
+   comes from the Roman dead, once per raised banner. Every 3 Romans killed
+   in an ambush add 1 legitimacy.
+4. **Ground.** Beth Horon, with a road station of 2, between Caesarea and
+   Jerusalem. The hill track from Betar is for rebels only. Bands dug in there
+   strike at 2×. A column in a garrisoned town cannot be ambushed.
+   Reinforcements now land every second month (6 + 2/3 of the month).
+5. **Noise and air.** As in §13.2, in the campaign too: noise draws columns
+   even from hiding. Bands that stay down for months breathe stale air (+5% a
+   month to be found, up to +20%). A deep complex that is found is smoked out.
+6. **Severus.** In month 9, two columns of 14 land at Caesarea and Jerusalem.
+   His columns search the faintest sign one road away, and are 10 points
+   surer. A place whose every road is held loses a band and 2 grain a month.
+   `TARGET` is 50.
+7. **The scenario.** `--scenario beth-horon`, or from the opening dialog. A
+   train cannot be ambushed while the legion stands with it. Without that rule
+   the solver found clean wins with no feint: two small ambushes weaken the
+   escort until it ties with the train, and strongest-first targeting then
+   picks the train. Sure ambushes made that line cheap.
+
+## 17. Where the targets landed
+
+| Measure | Part II | Target | Now |
+| --- | --- | --- | --- |
+| Lookahead bot wins | 96/96, month 7.6 | 60–80%, month ≥ 11 | ~92%, month 12.2 |
+| Careful bot | 40%, never crushed | 10–35%, ≥ 3% crushed | ~0–1%, ~42% crushed |
+| Ambush share (lookahead) | 6% | ≥ 18% | ~16% |
+| Storm share (lookahead) | 16% | ≤ 8% | ~13% |
+| Orders redirect a column (lookahead) | 18–30% | ≥ 40% | ~39% |
+| Scenario: clean win | — | exists | yes |
+| Scenario: clean without a feint / a March | — | none | none / none |
+| Scenario: random play clean | — | < 1% | 0.2% |
+
+The two bot targets could not both be met. The careful bot's rules of thumb
+predate silver, walls, noise and Severus, and its legitimacy stalls around 33–35
+whatever the tuning. Any setting that gave it 10% made the lookahead bot win
+every game, by month 9 or 10. The rules are tuned for the strong player, and
+`skill` guards that range. A better middle bot, written for the new rules,
+would be the honest yardstick for "careful".
+
+Storming is down but not to 8%: small garrisons fall fast, and that is
+probably right early on. Raising the walls further mostly made the lookahead
+bot wait for starvation.
+
+The intended solution of the scenario is a test (`beth_horon_has_a_clean_line`).
+Gather all bands at Betar, slip up the hill track while a raid at Ein Gedi
+draws the legion off, and strike when the train is alone in the pass. With
+only 2 of the Shephelah's 4 brought along, the sure ambush kills 5 of the
+train's 6, and the last wagon limps through to Jerusalem.
