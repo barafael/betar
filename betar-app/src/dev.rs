@@ -3,7 +3,8 @@
 //!     betar --shot out.png [--cam x,z,dist,yaw,pitch] [--select Betar]
 //!           [--months 3] [--help-open] [--wait seconds]
 //!
-//! plays some months by itself, saves a screenshot, and exits.
+//! plays some months by itself, saves a screenshot, and exits. With `--bench` it
+//! first measures how fast it draws, as fast as it can.
 
 use crate::camera::View;
 use crate::session::Session;
@@ -11,6 +12,7 @@ use betar_rules::{Order, Phase, RegionId, preview};
 use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
+    window::{PresentMode, PrimaryWindow},
 };
 
 pub struct DevPlugin;
@@ -23,6 +25,7 @@ struct Shot {
     months: u32,
     help: bool,
     wait: f32,
+    bench: bool,
 }
 
 impl Plugin for DevPlugin {
@@ -40,9 +43,15 @@ impl Plugin for DevPlugin {
                 .and_then(|v| RegionId::ALL.into_iter().find(|r| format!("{r:?}") == v)),
             months: value("--months").and_then(|v| v.parse().ok()).unwrap_or(0),
             wait: value("--wait").and_then(|v| v.parse().ok()).unwrap_or(4.0),
+            bench: args.iter().any(|a| a == "--bench"),
             help: args.iter().any(|a| a == "--help-open"),
         })
         .add_systems(Update, shoot);
+        if args.iter().any(|a| a == "--bench") {
+            app.insert_resource(Started(std::time::Instant::now()))
+                .add_systems(Startup, unchain)
+                .add_systems(Update, bench);
+        }
     }
 }
 
@@ -56,7 +65,6 @@ fn shoot(
     mut exit: MessageWriter<AppExit>,
     mut ready_at: Local<Option<f32>>,
     mut taken: Local<bool>,
-    mut frames: Local<u32>,
 ) {
     let now = time.elapsed_secs();
     session.show_help = shot.help;
@@ -78,11 +86,15 @@ fn shoot(
         return;
     }
     session.selected = shot.select;
-    let at = *ready_at.get_or_insert(now + shot.wait);
-    *frames += 1;
+    let at = *ready_at.get_or_insert(
+        now + if shot.bench {
+            WARM_UP + MEASURE
+        } else {
+            shot.wait
+        },
+    );
     if now >= at && !*taken {
         *taken = true;
-        info!("{:.0} frames per second", *frames as f32 / shot.wait);
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(shot.path.clone()));
@@ -90,4 +102,49 @@ fn shoot(
     if now > at + 2.0 {
         exit.write(AppExit::Success);
     }
+}
+
+const WARM_UP: f32 = 3.0;
+const MEASURE: f32 = 8.0;
+
+#[derive(Resource)]
+struct Started(std::time::Instant);
+
+/// Draw without waiting for the screen.
+fn unchain(mut window: Single<&mut Window, With<PrimaryWindow>>) {
+    window.present_mode = PresentMode::AutoNoVsync;
+}
+
+fn bench(
+    started: Res<Started>,
+    time: Res<Time<Real>>,
+    mut launch: Local<Option<f32>>,
+    mut frames: Local<Vec<f32>>,
+    mut done: Local<bool>,
+) {
+    let now = started.0.elapsed().as_secs_f32();
+    let launch = *launch.get_or_insert(now);
+    if now < launch + WARM_UP || *done {
+        return;
+    }
+    frames.push(time.delta_secs() * 1000.0);
+    if now < launch + WARM_UP + MEASURE - 0.5 {
+        return;
+    }
+    *done = true;
+    let mean = frames.iter().sum::<f32>() / frames.len() as f32;
+    frames.sort_by(f32::total_cmp);
+    let at = |q: f32| frames[((frames.len() - 1) as f32 * q) as usize];
+    let memory = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let memory = memory
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))
+        .unwrap_or("?")
+        .trim();
+    info!(
+        "BENCH fps {:.0} median {:.1} ms p99 {:.1} ms launch {launch:.2} s memory {memory}",
+        1000.0 / mean,
+        at(0.5),
+        at(0.99),
+    );
 }

@@ -3,6 +3,7 @@
 
 use crate::lowpoly::{Lp, Rgb, hash};
 use betar_rules::{ROADS, RegionId};
+use bevy::tasks::ComputeTaskPool;
 use bevy::{platform::collections::HashMap, prelude::*};
 use std::sync::OnceLock;
 
@@ -145,11 +146,14 @@ pub fn villages() -> [Vec2; 16] {
     ]
 }
 
+/// The world is a disk, as in `air.wesl`.
+pub const CENTER: Vec2 = Vec2::new(2.0, -18.0);
+const RADIUS: f32 = 86.0;
+
 /// Distance inside the edge of the world, below 0 beyond it. The sandstorm in
 /// `air.wesl` has covered everything by the time this reaches 0.
 pub fn inside(x: f32, z: f32) -> f32 {
-    let (a, b) = ((x + 5.0) / 88.0, (z + 20.0) / 86.0);
-    (1.0 - (a.powi(4) + b.powi(4)).powf(0.25)) * 87.0
+    RADIUS - Vec2::new(x, z).distance(CENTER)
 }
 
 /// The land levels out under the sandstorm, so that no slope shows its edge.
@@ -389,31 +393,47 @@ fn lit(color: Rgb, x: f32, z: f32) -> Rgb {
     std::array::from_fn(|i| color[i] * (shade[i] + (1.0 - shade[i]) * sun))
 }
 
-pub fn mesh() -> Mesh {
+/// The land, in square pieces so that those out of sight cost nothing.
+pub fn meshes() -> Vec<Mesh> {
+    const CELLS: usize = 60;
     let relief = relief();
-    let mut lp = Lp::default();
-    let at = |i: usize, j: usize| (X.0 + i as f32 * STEP, Z.0 + j as f32 * STEP);
-    for i in 0..NX {
-        for j in 0..NZ {
-            let (x, z) = at(i, j);
-            let n = normal(x, z);
-            let p = Vec3::new(x, relief.heights[i * NZ + j], z);
-            lp.vert(p, n, lit(color(p, (1.0 - n.y) * 4.0), x, z));
-        }
-    }
-    for i in 0..NX - 1 {
-        for j in 0..NZ - 1 {
-            let (x, z) = at(i, j);
-            if inside(x, z) < -1.0 {
+    let mut pieces = vec![];
+    for i0 in (0..NX - 1).step_by(CELLS) {
+        for j0 in (0..NZ - 1).step_by(CELLS) {
+            let (i1, j1) = ((i0 + CELLS).min(NX - 1), (j0 + CELLS).min(NZ - 1));
+            let at = |i: usize, j: usize| (X.0 + i as f32 * STEP, Z.0 + j as f32 * STEP);
+            let inside = |i: usize, j: usize| {
+                let (x, z) = at(i, j);
+                inside(x, z) >= -1.0
+            };
+            if !(i0..=i1).any(|i| (j0..=j1).any(|j| inside(i, j))) {
                 continue;
             }
-            let a = (i * NZ + j) as u32;
-            let b = a + NZ as u32;
-            lp.face(a, a + 1, b);
-            lp.face(b, a + 1, b + 1);
+            let mut lp = Lp::default();
+            for i in i0..=i1 {
+                for j in j0..=j1 {
+                    let (x, z) = at(i, j);
+                    let n = normal(x, z);
+                    let p = Vec3::new(x, relief.heights[i * NZ + j], z);
+                    lp.vert(p, n, lit(color(p, (1.0 - n.y) * 4.0), x, z));
+                }
+            }
+            let row = (j1 - j0 + 1) as u32;
+            for i in i0..i1 {
+                for j in j0..j1 {
+                    if !inside(i, j) {
+                        continue;
+                    }
+                    let a = (i - i0) as u32 * row + (j - j0) as u32;
+                    let b = a + row;
+                    lp.face(a, a + 1, b);
+                    lp.face(b, a + 1, b + 1);
+                }
+            }
+            pieces.push(lp.build());
         }
     }
-    lp.build()
+    pieces
 }
 
 /// Points along a road, gently winding.
@@ -484,18 +504,28 @@ pub fn jordan_mesh() -> Mesh {
     lp.build()
 }
 
-fn distance_to_road(p: Vec2, roads: &[Vec<Vec2>]) -> f32 {
+fn on_road(p: Vec2, roads: &[Vec<Vec2>]) -> bool {
     roads
         .iter()
         .flatten()
-        .map(|q| q.distance(p))
-        .fold(f32::MAX, f32::min)
+        .any(|q| q.distance_squared(p) < 0.45 * 0.45)
 }
 
-/// Trees, bushes and rocks, in tiles so that those out of sight cost nothing.
-pub fn scatter_meshes() -> Vec<Mesh> {
+/// Trees, bushes and rocks on a square of land.
+pub struct Scatter {
+    pub center: Vec3,
+    /// For close up.
+    pub fine: Mesh,
+    /// The very same plants with fewer triangles, for far away.
+    pub coarse: Mesh,
+}
+
+/// All that grows or lies about, in tiles so that those out of sight cost nothing.
+pub fn scatter() -> Vec<Scatter> {
     const TILE: f32 = 12.0;
-    let mut tiles: HashMap<(i32, i32), Lp> = HashMap::default();
+    /// What stands where, and how it is built.
+    type Thing = (Transform, Box<dyn Fn(&mut Lp) + Send + Sync>);
+    let mut tiles: HashMap<(i32, i32), Vec<Thing>> = HashMap::default();
     let roads: Vec<_> = ROADS.iter().map(|&(a, b)| road(a, b)).collect();
     let villages = villages();
     for n in 0..58_000u32 {
@@ -512,7 +542,7 @@ pub fn scatter_meshes() -> Vec<Mesh> {
             .iter()
             .any(|&c| region_pos(c).xz().distance(p2) < 3.0)
             || villages.iter().any(|v| v.distance(p2) < 1.5)
-            || distance_to_road(p2, &roads) < 0.45
+            || on_road(p2, &roads)
         {
             continue;
         }
@@ -523,34 +553,51 @@ pub fn scatter_meshes() -> Vec<Mesh> {
             .with_scale(Vec3::splat(0.55 + 0.42 * r(3)));
         let kind = r(4);
         let tile = ((x / TILE).floor() as i32, (z / TILE).floor() as i32);
-        let lp = tiles.entry(tile).or_default();
         // Groves and clearings.
         let grove = 0.2 + 1.2 * smooth(0.3, 0.65, noise(x * 0.3 + 70.0, z * 0.3));
-        lp.at(t, |l| {
-            if r(5) < g * 0.6 * grove {
-                if (x > 18.0 && (near_jordan(x, z) < 5.0 || z > -18.0)) || (d < 3.0 && kind < 0.5) {
-                    palm(l, n);
-                } else if kind < 0.3 {
-                    cypress(l);
-                } else if kind < 0.75 {
-                    olive(l, n);
-                } else {
-                    bush(l, n);
-                }
-            } else if r(5) > 0.975 - 0.05 * (1.0 - g) {
-                rocks(l, n);
-            } else if g < 0.4 && r(5) > 0.72 && kind < 0.35 {
-                // Desert scrub.
-                l.blob(
-                    Vec3::Y * 0.04,
-                    Vec3::new(0.11, 0.07, 0.11),
-                    [0.62, 0.60, 0.32],
-                    n,
-                );
+        let thing: Box<dyn Fn(&mut Lp) + Send + Sync> = if r(5) < g * 0.6 * grove {
+            if (x > 18.0 && (near_jordan(x, z) < 5.0 || z > -18.0)) || (d < 3.0 && kind < 0.5) {
+                Box::new(move |l| palm(l, n))
+            } else if kind < 0.3 {
+                Box::new(cypress)
+            } else if kind < 0.75 {
+                Box::new(move |l| olive(l, n))
+            } else {
+                Box::new(move |l| bush(l, n))
+            }
+        } else if r(5) > 0.975 - 0.05 * (1.0 - g) {
+            Box::new(move |l| rocks(l, n))
+        } else if g < 0.4 && r(5) > 0.72 && kind < 0.35 {
+            Box::new(move |l| scrub(l, n))
+        } else {
+            continue;
+        };
+        tiles.entry(tile).or_default().push((t, thing));
+    }
+    let build = &|center: Vec3, things: &[Thing], coarse: bool| {
+        let mut lp = Lp::default();
+        lp.coarse = coarse;
+        lp.at(Transform::from_translation(-center), |l| {
+            for (t, thing) in things {
+                l.at(*t, |l| thing(l));
             }
         });
-    }
-    tiles.into_values().map(Lp::build).collect()
+        lp.build()
+    };
+    let tiles: Vec<_> = tiles.into_iter().collect();
+    // Enough work to share among all processors.
+    ComputeTaskPool::get_or_init(Default::default).scope(|s| {
+        for ((i, j), things) in &tiles {
+            s.spawn(async move {
+                let center = Vec3::new(*i as f32 + 0.5, 0.0, *j as f32 + 0.5) * TILE;
+                Scatter {
+                    center,
+                    fine: build(center, things, false),
+                    coarse: build(center, things, true),
+                }
+            });
+        }
+    })
 }
 
 const BARK: Rgb = [0.45, 0.33, 0.22];
@@ -659,5 +706,15 @@ pub fn rocks(l: &mut Lp, seed: u32) {
         Vec3::splat(0.1) * k,
         c,
         seed + 2,
+    );
+}
+
+/// Desert scrub.
+fn scrub(l: &mut Lp, seed: u32) {
+    l.blob(
+        Vec3::Y * 0.04,
+        Vec3::new(0.11, 0.07, 0.11),
+        [0.62, 0.60, 0.32],
+        seed,
     );
 }

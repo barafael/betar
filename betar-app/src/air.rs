@@ -18,8 +18,8 @@ use bevy::{
 /// A standard material that the wind blows on.
 pub type AirMaterial = ExtendedMaterial<StandardMaterial, Air>;
 
-/// What a material is, matching the constants in `air.wesl`.
-#[derive(Clone, Copy)]
+/// What a material is. Each kind compiles its own variant of `air.wesl`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Paint,
     Water,
@@ -30,16 +30,38 @@ pub enum Kind {
     Smoke,
 }
 
+impl Kind {
+    /// What the shader calls it.
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Paint => "PAINT",
+            Kind::Water => "WATER",
+            Kind::Cloud => "CLOUD",
+            Kind::Mist => "MIST",
+            Kind::Storm => "STORM",
+            Kind::OldMap => "OLD_MAP",
+            Kind::Smoke => "SMOKE",
+        }
+    }
+}
+
 #[derive(Clone, ShaderType)]
 pub struct AirUniform {
-    kind: UVec4,
     clouds: [Vec4; CLOUDS.len()],
 }
 
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
+#[bind_group_data(Kind)]
 pub struct Air {
     #[uniform(100)]
     data: AirUniform,
+    kind: Kind,
+}
+
+impl From<&Air> for Kind {
+    fn from(air: &Air) -> Kind {
+        air.kind
+    }
 }
 
 const SHADER: &str = "embedded://betar/shaders/air.wesl";
@@ -58,8 +80,13 @@ impl MaterialExtension for Air {
         _: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         _: &MeshVertexBufferLayoutRef,
-        _: MaterialExtensionKey<Self>,
+        key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        let kind = key.bind_group_data.name();
+        descriptor.vertex.shader_defs.push(kind.into());
+        if let Some(fragment) = &mut descriptor.fragment {
+            fragment.shader_defs.push(kind.into());
+        }
         // Only the far sides cast shadows. The near sides then never shadow
         // themselves, which would trace every triangle where the light grazes.
         if descriptor.label.as_deref() == Some("prepass_pipeline") {
@@ -73,10 +100,8 @@ pub fn material(kind: Kind, base: StandardMaterial) -> AirMaterial {
     ExtendedMaterial {
         base,
         extension: Air {
-            data: AirUniform {
-                kind: UVec4::splat(kind as u32),
-                clouds: CLOUDS,
-            },
+            data: AirUniform { clouds: CLOUDS },
+            kind,
         },
     }
 }
@@ -184,13 +209,13 @@ fn setup(
         },
     ));
     commands.spawn((
-        Mesh3d(meshes.add(sheet(900.0, OLD_MAP))),
+        Mesh3d(meshes.add(sheet(900.0))),
         MeshMaterial3d(old_map),
         NotShadowCaster,
         Transform::from_xyz(0.0, 0.0, 0.0),
     ));
     let storm = materials.add(haze(Kind::Storm, 40.0));
-    let storm_mesh = meshes.add(sheet(700.0, OLD_MAP));
+    let storm_mesh = meshes.add(sheet(700.0));
     for y in [0.5, 3.0, 6.0, 10.0] {
         commands.spawn((
             Mesh3d(storm_mesh.clone()),
@@ -247,6 +272,7 @@ fn setup(
 fn cloud_mesh(seed: u32, size: f32) -> Mesh {
     let mut l = Lp::default();
     l.grain = 0.0;
+    l.most_detail = 4;
     for i in 0..9 {
         let h = |k: u32| hash(seed * 97 + i * 11 + k) - 0.5;
         let at = Vec3::new(h(0) * 2.2, 0.0, h(1) * 1.1) * size;
@@ -262,30 +288,22 @@ fn cloud_mesh(seed: u32, size: f32) -> Mesh {
     l.build()
 }
 
-/// A wide level sheet; `corners` of the old map, in world x and z, get its uv 0..1.
-fn sheet(half: f32, [x0, z0, x1, z1]: [f32; 4]) -> Mesh {
+/// A wide level sheet.
+fn sheet(half: f32) -> Mesh {
     let corners = [(-half, -half), (-half, half), (half, half), (half, -half)];
     Mesh::new(
         PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
+        RenderAssetUsages::RENDER_WORLD,
     )
     .with_inserted_attribute(
         Mesh::ATTRIBUTE_POSITION,
         corners.map(|(x, z)| [x, 0.0, z]).to_vec(),
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4])
-    .with_inserted_attribute(
-        Mesh::ATTRIBUTE_UV_0,
-        corners
-            .map(|(x, z)| [(x - x0) / (x1 - x0), (z - z0) / (z1 - z0)])
-            .to_vec(),
-    )
+    // The shader finds its own place on the old map, but needs the attribute.
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; 4])
     .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]))
 }
-
-/// Where the engraving's west, north, east and south sides lie. Its Judea sits
-/// under ours, at a far smaller scale.
-const OLD_MAP: [f32; 4] = [-272.0, -187.0, 268.0, 159.0];
 
 /// Strips along the coast whose uv.x is the distance offshore.
 fn mist_mesh() -> Mesh {
@@ -309,7 +327,7 @@ fn mist_mesh() -> Mesh {
     let n = vec![[0.0, 1.0, 0.0]; pos.len()];
     Mesh::new(
         PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
+        RenderAssetUsages::RENDER_WORLD,
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, n)

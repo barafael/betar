@@ -26,21 +26,13 @@ impl Plugin for ScenePlugin {
             })
             .add_systems(PreStartup, make_paint)
             .add_systems(Startup, setup)
-            .add_systems(Update, (wave, bob));
+            .add_systems(Update, bob);
     }
 }
 
 /// The one matte material for everything with vertex colors.
 #[derive(Resource)]
 pub struct Paint(pub Handle<AirMaterial>);
-
-#[derive(Component)]
-struct Sea {
-    level: f32,
-    swell: f32,
-    /// The resting points that get waved.
-    flat: Vec<Vec3>,
-}
 
 #[derive(Component)]
 struct Ship {
@@ -87,16 +79,25 @@ fn setup(
         Transform::from_translation(terrain::SUN).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
-    let land = [terrain::mesh(), terrain::roads_mesh()];
-    for mesh in land {
+    let land = terrain::meshes().into_iter();
+    for mesh in land.chain([terrain::roads_mesh()]) {
         commands.spawn((
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(paint.0.clone()),
             bevy::light::NotShadowCaster,
         ));
     }
-    for mesh in terrain::scatter_meshes() {
-        commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(paint.0.clone())));
+    // Closer than this, plants and rocks show all their detail.
+    const NEAR: f32 = 34.0;
+    for tile in terrain::scatter() {
+        for (mesh, from, to) in [(tile.fine, 0.0, NEAR), (tile.coarse, NEAR, f32::MAX)] {
+            commands.spawn((
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(paint.0.clone()),
+                Transform::from_translation(tile.center),
+                bevy::camera::visibility::VisibilityRange::abrupt(from, to),
+            ));
+        }
     }
     for r in RegionId::ALL {
         commands.spawn((
@@ -127,7 +128,7 @@ fn setup(
         MeshMaterial3d(water.clone()),
         bevy::light::NotShadowCaster,
     ));
-    let med = sea((-102.0, -14.0), (-124.0, 70.0), 1.2, |x, z| {
+    let med = sea((-102.0, -14.0), (-124.0, 70.0), 1.2, 0.09, |x, z| {
         let t = ((terrain::coast(z) - x) / 13.0).clamp(0.0, 1.0);
         let l = Color::srgb(0.20 - 0.14 * t, 0.72 - 0.34 * t, 0.76 - 0.14 * t).to_linear();
         [l.red, l.green, l.blue, 0.62 + 0.38 * t]
@@ -136,26 +137,26 @@ fn setup(
         let l = Color::srgb(0.22, 0.60, 0.68).to_linear();
         [l.red, l.green, l.blue, 0.8]
     };
-    let salt = sea((22.0, 50.0), (-18.0, 52.0), 1.5, inland);
+    let salt = sea((22.0, 50.0), (-18.0, 52.0), 1.5, 0.02, inland);
     let g = terrain::galilee_pos();
     let lake = sea(
         (g.x - 7.5, g.x + 7.5),
         (g.y - 11.0, g.y + 11.0),
         1.5,
+        0.02,
         inland,
     );
     let waters = [
-        (med, 0.0, 0.09),
-        (salt, terrain::DEAD_SEA_LEVEL, 0.02),
-        (lake, terrain::jordan_level(g.y), 0.02),
+        (med, 0.0),
+        (salt, terrain::DEAD_SEA_LEVEL),
+        (lake, terrain::jordan_level(g.y)),
     ];
-    for ((mesh, flat), level, swell) in waters {
+    for (mesh, level) in waters {
         commands.spawn((
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(water.clone()),
-            Sea { level, swell, flat },
+            Transform::from_xyz(0.0, level, 0.0),
             bevy::light::NotShadowCaster,
-            bevy::camera::visibility::NoFrustumCulling,
         ));
     }
 
@@ -193,16 +194,19 @@ fn setup(
     }
 }
 
+/// A sheet of water for the shader to wave. Its uv holds how far offshore each
+/// point lies, for the breakers, and how high the swell runs.
 fn sea(
     (x0, x1): (f32, f32),
     (z0, z1): (f32, f32),
     step: f32,
+    swell: f32,
     color: impl Fn(f32, f32) -> [f32; 4],
-) -> (Mesh, Vec<Vec3>) {
+) -> Mesh {
     let (nx, nz) = (((x1 - x0) / step) as u32, ((z1 - z0) / step) as u32);
     let mut flat = vec![];
     let mut colors = vec![];
-    // How far offshore, for the breakers; lakes have none.
+    // Lakes have no breakers.
     let mut uvs = vec![];
     for i in 0..=nx {
         for j in 0..=nz {
@@ -214,7 +218,7 @@ fn sea(
             } else {
                 999.0
             };
-            uvs.push([d, 0.0]);
+            uvs.push([d, swell]);
         }
     }
     let mut idx = vec![];
@@ -230,66 +234,33 @@ fn sea(
     }
     let positions: Vec<[f32; 3]> = flat.iter().map(Vec3::to_array).collect();
     let normals = vec![[0.0, 1.0, 0.0]; flat.len()];
-    let mesh = Mesh::new(
+    Mesh::new(
         PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
+        RenderAssetUsages::RENDER_WORLD,
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-    .with_inserted_indices(Indices::U32(idx));
-    (mesh, flat)
+    .with_inserted_indices(Indices::U32(idx))
 }
 
+/// How the water heaves, as in `air.wesl`.
 fn swell(x: f32, z: f32, t: f32) -> f32 {
     0.5 * (x * 0.9 + t * 1.1).sin()
         + 0.3 * (z * 1.1 - t * 0.8).sin()
         + 0.25 * ((x + z) * 0.9 + t * 1.7).sin()
 }
 
-/// The slope of `swell` along x and z.
-fn swell_slope(x: f32, z: f32, t: f32) -> (f32, f32) {
-    let both = 0.225 * ((x + z) * 0.9 + t * 1.7).cos();
-    (
-        0.45 * (x * 0.9 + t * 1.1).cos() + both,
-        0.33 * (z * 1.1 - t * 0.8).cos() + both,
-    )
-}
-
-fn wave(time: Res<Time>, seas: Query<(&Sea, &Mesh3d)>, mut meshes: ResMut<Assets<Mesh>>) {
-    let t = time.elapsed_secs();
-    for (sea, handle) in &seas {
-        let Some(mut mesh) = meshes.get_mut(&handle.0) else {
-            continue;
-        };
-        let (positions, normals): (Vec<[f32; 3]>, Vec<[f32; 3]>) = sea
-            .flat
-            .iter()
-            .map(|p| {
-                let (dx, dz) = swell_slope(p.x, p.z, t);
-                (
-                    [p.x, sea.level + sea.swell * swell(p.x, p.z, t), p.z],
-                    Vec3::new(-dx * sea.swell, 1.0, -dz * sea.swell)
-                        .normalize()
-                        .to_array(),
-                )
-            })
-            .unzip();
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    }
-}
-
 fn bob(time: Res<Time>, mut ships: Query<(&Ship, &mut Transform)>) {
-    let t = time.elapsed_secs();
+    let t = time.elapsed_secs_wrapped();
     for (ship, mut tf) in &mut ships {
         let mut yaw = ship.yaw;
         if ship.speed != 0.0 {
             // Follow the trend of the coast, and come back around through the mist.
             let mut z = tf.translation.z - ship.speed * time.delta_secs();
-            if !(-100.0..60.0).contains(&z) {
-                z = if z < 0.0 { 60.0 } else { -100.0 };
+            if !(-78.0..40.0).contains(&z) {
+                z = if z < 0.0 { 40.0 } else { -78.0 };
             }
             let x = |z: f32| {
                 (-3..=3)

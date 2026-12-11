@@ -24,8 +24,18 @@ pub struct Lp {
     col: Vec<[f32; 4]>,
     idx: Vec<u32>,
     xf: Mat4,
+    /// What `xf` does to normals.
+    turn: Mat3,
+    /// The last color asked for, and the same in linear space.
+    tint: (Rgb, Rgb),
     /// How much the brightness varies from one solid to the next.
     pub grain: f32,
+    /// Save triangles, for something seen only from afar.
+    pub coarse: bool,
+    /// The most that any blob may be subdivided.
+    pub most_detail: u32,
+    /// How many solids have been built.
+    solids: u32,
     /// How much the wind moves a point, growing along this direction. The shader
     /// reads it from what would be the color's alpha.
     sway: Vec3,
@@ -39,7 +49,12 @@ impl Default for Lp {
             col: vec![],
             idx: vec![],
             xf: Mat4::IDENTITY,
+            turn: Mat3::IDENTITY,
+            tint: ([0.0; 3], [0.0; 3]),
             grain: 0.07,
+            coarse: false,
+            most_detail: 11,
+            solids: 0,
             sway: Vec3::ZERO,
         }
     }
@@ -48,10 +63,11 @@ impl Default for Lp {
 impl Lp {
     /// Build inside a moved, rotated or scaled frame.
     pub fn at(&mut self, t: Transform, f: impl FnOnce(&mut Self)) {
-        let old = self.xf;
-        self.xf = old * t.to_matrix();
+        let old = (self.xf, self.turn);
+        self.xf = old.0 * t.to_matrix();
+        self.turn = Mat3::from_mat4(self.xf).inverse().transpose();
         f(self);
-        self.xf = old;
+        (self.xf, self.turn) = old;
     }
 
     /// Build something that bends in the wind, ever more along `sway`.
@@ -62,18 +78,27 @@ impl Lp {
     }
 
     /// The color of the next solid: its own slight variation.
-    fn shade(&self, color: Rgb) -> Rgb {
-        let k = 1.0 + (hash(self.pos.len() as u32) - 0.5) * self.grain;
+    fn shade(&mut self, color: Rgb) -> Rgb {
+        self.solids += 1;
+        let k = 1.0 + (hash(self.solids) - 0.5) * self.grain;
         color.map(|c| c * k)
     }
 
     pub fn vert(&mut self, p: Vec3, normal: Vec3, color: Rgb) -> u32 {
-        let l = Color::srgb(color[0], color[1], color[2]).to_linear();
-        let n = Mat3::from_mat4(self.xf).inverse().transpose() * normal;
+        if self.tint.0 != color {
+            let l = Color::srgb(color[0], color[1], color[2]).to_linear();
+            self.tint = (color, [l.red, l.green, l.blue]);
+        }
+        let [red, green, blue] = self.tint.1;
+        let n = self.turn * normal;
         self.pos.push(self.xf.transform_point3(p).to_array());
         self.nor.push(n.normalize_or(Vec3::Y).to_array());
-        let give = self.sway.dot(p).max(0.0).powf(1.5).min(0.9);
-        self.col.push([l.red, l.green, l.blue, 1.0 - give]);
+        let give = if self.sway == Vec3::ZERO {
+            0.0
+        } else {
+            self.sway.dot(p).max(0.0).powf(1.5).min(0.9)
+        };
+        self.col.push([red, green, blue, 1.0 - give]);
         self.pos.len() as u32 - 1
     }
 
@@ -130,6 +155,11 @@ impl Lp {
         f: impl Fn(f32, f32) -> Vec3,
     ) {
         let color = self.shade(color);
+        let (nu, nv) = if self.coarse {
+            (nu.div_ceil(2), nv.div_ceil(2))
+        } else {
+            (nu, nv)
+        };
         let normal = |u: f32, v: f32| {
             const E: f32 = 0.004;
             // Stay off the edges, where a sheet may pinch to a point.
@@ -258,7 +288,7 @@ impl Lp {
     /// A round solid standing on `base`; `r1` may be 0 for a cone.
     pub fn frustum(&mut self, base: Vec3, r0: f32, r1: f32, h: f32, color: Rgb) {
         let color = self.shade(color);
-        let n = segments(r0.max(r1));
+        let n = segments(r0.max(r1)) / if self.coarse { 2 } else { 1 };
         let up = Vec3::Y * h;
         let (low, high): (Vec<u32>, Vec<u32>) = (0..=n)
             .map(|i| {
@@ -277,7 +307,7 @@ impl Lp {
                 // Already transformed, so copy rather than place again.
                 self.pos.push(self.pos[i as usize]);
                 self.col.push(self.col[i as usize]);
-                let y = Mat3::from_mat4(self.xf).inverse().transpose() * Vec3::Y;
+                let y = self.turn * Vec3::Y;
                 self.nor.push(y.normalize_or(Vec3::Y).to_array());
                 self.pos.len() as u32 - 1
             })
@@ -299,11 +329,13 @@ impl Lp {
         let color = self.shade(color);
         // Spend triangles only where they would be seen.
         let detail = match r.max_element() * self.xf.x_axis.length() {
+            b if self.coarse => u32::from(b > 0.07),
             b if b < 0.07 => 1,
             b if b < 0.22 => 2,
             b if b < 0.5 => 4,
             _ => 11,
-        };
+        }
+        .min(self.most_detail);
         let ico = Sphere::new(1.0)
             .mesh()
             .ico(detail)
@@ -347,7 +379,7 @@ impl Lp {
     pub fn build(self) -> Mesh {
         Mesh::new(
             PrimitiveTopology::TriangleList,
-            RenderAssetUsages::default(),
+            RenderAssetUsages::RENDER_WORLD,
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.nor)

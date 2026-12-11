@@ -18,21 +18,14 @@ import bevy_pbr::render::{mesh_functions, view_transformations::position_world_t
 @group(0) @binding(1) var<uniform> globals: Globals;
 
 struct Air {
-    // x: which kind of thing this is, as in air.rs.
-    kind: vec4<u32>,
     // Where each cloud starts (xyz) and how big it is (w).
     clouds: array<vec4<f32>, 6>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> air: Air;
 
-const PAINT = 0u;
-const WATER = 1u;
-const CLOUD = 2u;
-const MIST = 3u;
-const STORM = 4u;
-const OLD_MAP = 5u;
-const SMOKE = 6u;
+// Each kind of material compiles its own variant of this, under one of the names
+// in air.rs: PAINT, WATER, CLOUD, MIST, STORM, OLD_MAP or SMOKE.
 
 // How far the wind pushes a point; `w` is how freely it moves.
 fn sway(p: vec3<f32>, w: f32) -> vec3<f32> {
@@ -44,15 +37,33 @@ fn sway(p: vec3<f32>, w: f32) -> vec3<f32> {
     return vec3(1.0, -0.15 * abs(s), 0.35) * s * w;
 }
 
+// How the water heaves (y), and its slope along x and z. As in scene.rs.
+fn swell(p: vec3<f32>) -> vec3<f32> {
+    let t = globals.time;
+    let a = p.x * 0.9 + t * 1.1;
+    let b = p.z * 1.1 - t * 0.8;
+    let c = (p.x + p.z) * 0.9 + t * 1.7;
+    let both = 0.225 * cos(c);
+    return vec3(
+        0.45 * cos(a) + both,
+        0.5 * sin(a) + 0.3 * sin(b) + 0.25 * sin(c),
+        0.33 * cos(b) + both,
+    );
+}
+
 @vertex
 fn vertex(v_in: Vertex) -> VertexOutput {
     var out: VertexOutput;
     let v = decompress_vertex(v_in, v_in.instance_index);
     let world_from_local = mesh_functions::get_world_from_local(v_in.instance_index);
     var p = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(v.position, 1.0));
-    @if(VERTEX_COLORS)
-    if air.kind.x == PAINT {
+    @if(PAINT && VERTEX_COLORS) {
         p = vec4(p.xyz + sway(p.xyz, 1.0 - v.color.a), p.w);
+    }
+    var heave = vec3(0.0);
+    @if(WATER && VERTEX_UVS_A) {
+        heave = swell(p.xyz) * v.uv.y;
+        p.y += heave.y;
     }
     out.world_position = p;
     out.position = position_world_to_clip(p.xyz);
@@ -62,6 +73,8 @@ fn vertex(v_in: Vertex) -> VertexOutput {
     }
     @if(VERTEX_NORMALS && !PREPASS_PIPELINE)
     out.world_normal = mesh_functions::mesh_normal_local_to_world(v.normal, v_in.instance_index);
+    @if(VERTEX_NORMALS && !PREPASS_PIPELINE)
+    out.world_normal = normalize(out.world_normal - vec3(heave.x, 0.0, heave.z));
     @if(VERTEX_UVS_A)
     out.uv = v.uv;
     @if(VERTEX_COLORS)
@@ -88,51 +101,72 @@ fn noise(p: vec2<f32>) -> f32 {
     );
 }
 
-fn fbm(p: vec2<f32>) -> f32 {
+fn fbm(p: vec2<f32>, octaves: i32) -> f32 {
     var q = p;
     var sum = 0.0;
+    var total = 0.0;
     var a = 0.5;
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < octaves; i++) {
         sum += a * noise(q);
+        total += a;
         q = vec2(0.8 * q.x + 0.6 * q.y, 0.8 * q.y - 0.6 * q.x) * 2.1 + 17.0;
         a *= 0.5;
     }
-    return sum / 0.94;
+    return sum / total;
 }
 
 // Roiling dust, 0..1, blown along by the wind.
 fn dust(p: vec2<f32>) -> f32 {
     let t = globals.time;
     let q = p * 0.035 - vec2(0.11, 0.04) * t;
-    let warp = vec2(fbm(q + 3.0), fbm(q + vec2(9.0, -t * 0.03)));
-    return fbm(q + 1.6 * warp);
+    let warp = vec2(fbm(q + 3.0, 2), fbm(q + vec2(9.0, -t * 0.03), 2));
+    return fbm(q + 1.6 * warp, 4);
 }
+
+// The world is a disk, as in terrain.rs.
+const CENTER = vec2<f32>(2.0, -18.0);
+const RADIUS = 86.0;
 
 // Distance inside the edge of the world; below 0 beyond it.
-fn inside(p: vec2<f32>) -> f32 {
-    let s = calm_inside(p);
-    if s > 45.0 {
-        return s;
-    }
-    return s - 14.0 * fbm(p * 0.045 - vec2(0.05, 0.02) * globals.time);
-}
-
-// The same without the dust billowing, as in terrain.rs.
 fn calm_inside(p: vec2<f32>) -> f32 {
-    let q = abs(p - vec2(-5.0, -20.0)) / vec2(88.0, 86.0);
-    return (1.0 - pow(pow(q.x, 4.0) + pow(q.y, 4.0), 0.25)) * 87.0;
+    return RADIUS - distance(p, CENTER);
 }
 
-// How deep in the sandstorm: 0 in the open, 1 lost in it.
+// The same, with the dust or fog billowing.
+fn inside(p: vec2<f32>) -> f32 {
+    return calm_inside(p) - 14.0 * (1.0 - 0.45 * at_sea(p)) * fbm(p * 0.045 - vec2(0.05, 0.02) * globals.time, 3);
+}
+
+// 1 over the sea, which lies west of the country and north of Egypt.
+fn at_sea(p: vec2<f32>) -> f32 {
+    return (1.0 - smoothstep(-46.0, -16.0, p.x)) * (1.0 - smoothstep(36.0, 84.0, p.y));
+}
+
+// How far inside the edge the haze begins. Fog at sea comes on slowly.
+fn reach(p: vec2<f32>) -> f32 {
+    return mix(26.0, 46.0, at_sea(p));
+}
+
+// How deep in the haze: 0 in the open, 1 lost in it.
 fn edge(p: vec2<f32>) -> f32 {
-    return 1.0 - smoothstep(0.0, 24.0, inside(p));
+    let r = reach(p);
+    if calm_inside(p) > r + 14.0 {
+        return 0.0;
+    }
+    return 1.0 - smoothstep(0.0, r, inside(p));
 }
 
-fn sand(p: vec2<f32>) -> vec3<f32> {
-    let c = mix(vec3(0.74, 0.46, 0.20), vec3(1.55, 1.14, 0.66), smoothstep(0.25, 0.75, dust(p)));
-    // Paler over the sea.
-    let sea = 1.0 - smoothstep(-75.0, -30.0, p.x);
-    return mix(c, vec3(1.22, 1.08, 0.82), 0.5 * sea);
+// The color of the haze: a sandstorm on land, fog at sea.
+fn haze(p: vec2<f32>) -> vec3<f32> {
+    return haze_in(p, dust(p));
+}
+
+// The same where the dust is known.
+fn haze_in(p: vec2<f32>, dust: f32) -> vec3<f32> {
+    let thick = smoothstep(0.25, 0.75, dust);
+    let sand = mix(vec3(0.74, 0.46, 0.20), vec3(1.55, 1.14, 0.66), thick);
+    let fog = mix(vec3(1.02, 1.22, 1.42), vec3(1.50, 1.60, 1.70), thick);
+    return mix(sand, fog, at_sea(p));
 }
 
 // The same path as in air.rs.
@@ -154,6 +188,18 @@ fn cloud_shadow(p: vec3<f32>) -> f32 {
     return min(s, 1.0);
 }
 
+// Where a point lies on the old map. At the edge of the world the two agree: the
+// coasts meet near Gaza in the south and Acre in the north. Further out the old
+// map draws closer, so that more of it can be seen.
+fn on_old_map(p: vec2<f32>) -> vec2<f32> {
+    let out = p - CENTER;
+    let r = max(length(out), 1.0);
+    let q = CENTER + out / r * (r + 2.0 * max(r - RADIUS, 0.0)) - vec2(-34.0, 60.0);
+    // Turned and scaled to pixels, counted from Gaza.
+    let pixel = vec2(3.859 * q.x - 0.967 * q.y, 0.967 * q.x + 3.859 * q.y);
+    return (pixel + vec2(1834.0, 2314.0)) / 4096.0;
+}
+
 fn ripples(p: vec2<f32>) -> f32 {
     let t = globals.time;
     return 0.6 * noise(p * vec2(1.2, 0.8) + vec2(0.9, 0.2) * t)
@@ -164,30 +210,43 @@ fn ripples(p: vec2<f32>) -> f32 {
 @if(!PREPASS_PIPELINE)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
-    let early = calm_inside(in.world_position.xz);
-    if (air.kind.x == STORM && early > 36.0) || (air.kind.x == OLD_MAP && early > 0.0) {
-        discard;
-    }
-    @if(VERTEX_UVS_A)
-    if air.kind.x == MIST && (in.uv.x < 0.5 || in.uv.x > 45.0) {
-        discard;
-    }
-    var pbr = pbr_input_from_standard_material(in, is_front);
-    pbr.material.base_color = alpha_discard(
-        pbr.material.flags, pbr.material.alpha_cutoff, pbr.material.base_color);
     let p = in.world_position.xyz;
     let t = globals.time;
-    let kind = air.kind.x;
-    let e = edge(p.xz);
     let far = distance(view.world_position.xyz, p);
-    var color = pbr.material.base_color;
 
-    if kind == PAINT || kind == WATER {
-        let shade = 1.0 - 0.34 * cloud_shadow(p);
-        pbr.material.base_color = vec4(pbr.material.base_color.rgb * shade, pbr.material.base_color.a);
+    // What can hardly be seen is dropped before the costly parts.
+    @if(STORM)
+    if calm_inside(p.xz) > reach(p.xz) + 10.0 {
+        discard;
+    }
+    @if(OLD_MAP)
+    if calm_inside(p.xz) > 0.0 {
+        discard;
+    }
+    @if(MIST)
+    if in.uv.x < 0.5 || in.uv.x > 45.0 {
+        discard;
     }
 
-    if kind == PAINT {
+    var vertex = in;
+    @if(OLD_MAP) {
+        vertex.uv = on_old_map(p.xz);
+    }
+    var pbr = pbr_input_from_standard_material(vertex, is_front);
+    @if(PAINT || WATER) {
+        pbr.material.base_color = alpha_discard(
+            pbr.material.flags, pbr.material.alpha_cutoff, pbr.material.base_color);
+    }
+    var color = pbr.material.base_color;
+
+    @if(PAINT || WATER)
+    let e = edge(p.xz);
+    @if(PAINT || WATER) {
+        let shade = 1.0 - 0.34 * cloud_shadow(p);
+        pbr.material.base_color = vec4(color.rgb * shade, color.a);
+    }
+
+    @if(PAINT) {
         color = apply_pbr_lighting(pbr);
         // Let some light wrap around to the far side, where it would otherwise
         // end in a hard line. The direction is SUN in terrain.rs.
@@ -195,78 +254,98 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let wrap = smoothstep(-0.9, 0.1, facing) * (1.0 - smoothstep(0.1, 0.5, facing));
         color = vec4(color.rgb + pbr.material.base_color.rgb * 0.5 * wrap, color.a);
         if e > 0.0 {
-            color = vec4(mix(color.rgb, sand(p.xz), e), 1.0);
+            color = vec4(mix(color.rgb, haze(p.xz), e), 1.0);
         }
-    } else if kind == WATER {
+    }
+
+    @if(WATER) {
         // Ripples bend the surface, less so far away where they would shimmer.
         let h = ripples(p.xz);
         let slope = vec2(ripples(p.xz + vec2(0.06, 0.0)) - h, ripples(p.xz + vec2(0.0, 0.06)) - h) / 0.06;
         let n = pbr.N - vec3(slope.x, 0.0, slope.y) * 0.16 / (1.0 + far * 0.012);
         pbr.N = normalize(n);
         var foam = 0.0;
-        @if(VERTEX_UVS_A) {
-            // Breakers roll in along the shore; uv.x is the distance to it.
-            let d = in.uv.x;
+        // uv.x is the distance to the shore; lakes, far from any, lie calm.
+        @if(VERTEX_UVS_A)
+        let d = in.uv.x;
+        @if(VERTEX_UVS_A)
+        if d < 14.0 {
+            // Breakers roll in.
             let ragged = 2.6 * noise(p.xz * 0.7) + 0.8 * noise(p.xz * 2.3 + t * 0.3);
             let roll = 0.5 + 0.5 * sin(d * 2.6 + t * 1.1 + ragged);
             foam = smoothstep(0.80, 0.97, roll) * exp(-max(d, 0.0) * 0.42)
                 * smoothstep(0.25, 0.6, noise(p.xz * 0.5 - t * 0.06));
             let wash = 0.45 + 0.35 * sin(t * 0.9 + p.z * 0.35 + ragged);
             foam = max(foam, 0.75 * (1.0 - smoothstep(wash - 0.25, wash + 0.1, d)));
+        }
+        @if(VERTEX_UVS_A)
+        if d > 4.0 && d < 900.0 {
             // A few whitecaps out at sea.
             let cap = noise(p.xz * vec2(0.9, 0.5) + vec2(0.35, 0.1) * t);
             let lace = noise(p.xz * vec2(7.0, 2.5) + vec2(1.3, 0.2) * t);
             foam = max(foam, 0.45 * smoothstep(0.74, 1.0, cap) * smoothstep(0.5, 0.8, lace)
                 * smoothstep(4.0, 9.0, d));
-            if d > 900.0 {
-                foam = 0.0;
-            }
         }
         let base = pbr.material.base_color;
         let glint = 0.90 + 0.22 * h;
         pbr.material.base_color = vec4(mix(base.rgb * glint, vec3(0.95), foam), max(base.a, foam));
         color = apply_pbr_lighting(pbr);
         if e > 0.0 {
-            color = vec4(mix(color.rgb, sand(p.xz), e), mix(color.a, 1.0, e));
+            color = vec4(mix(color.rgb, haze(p.xz), e), mix(color.a, 1.0, e));
         }
-    } else if kind == CLOUD || kind == SMOKE {
+    }
+
+    @if(CLOUD || SMOKE) {
         // Dense where it faces us, gone at the rim.
         let facing = max(dot(pbr.N, pbr.V), 0.0);
         let lit = mix(vec3(0.80, 0.86, 0.98), vec3(1.75, 1.68, 1.55), 0.5 + 0.5 * pbr.N.y);
-        if kind == CLOUD {
-            let wisp = fbm((p.xz - vec2(0.9 * t, 0.0)) * 0.32 + 0.05 * t);
-            let a = 0.70 * pow(facing, 2.4) * smoothstep(0.15, 0.65, wisp) * smoothstep(7.0, 26.0, far) * (1.0 - e);
-            color = vec4(lit, a);
-        } else {
+        @if(CLOUD) {
+            let a = 0.70 * pow(facing, 2.4) * smoothstep(7.0, 26.0, far) * (1.0 - edge(p.xz));
+            if a < 0.01 {
+                discard;
+            }
+            let wisp = fbm((p.xz - vec2(0.9 * t, 0.0)) * 0.32 + 0.05 * t, 4);
+            color = vec4(lit, a * smoothstep(0.15, 0.65, wisp));
+        }
+        @if(SMOKE) {
             color = vec4(lit * 0.75, 0.22 * facing * facing);
         }
-    } else if kind == MIST {
-        var offshore = 0.0;
-        @if(VERTEX_UVS_A)
-        offshore = in.uv.x;
-        let q = p.xz * vec2(0.10, 0.065) - vec2(0.035, 0.012) * t + p.y * 2.0;
-        let wisp = fbm(q + 1.3 * fbm(q * 1.7 + t * 0.02));
-        let bank = smoothstep(0.30, 0.85, noise(p.xz * 0.035 - vec2(0.02, 0.004) * t + 5.0));
+    }
+
+    @if(MIST) {
+        let offshore = in.uv.x;
         let where_ = smoothstep(0.5, 5.0, offshore) * (1.0 - smoothstep(26.0, 45.0, offshore));
-        let a = 0.55 * smoothstep(0.30, 0.75, wisp) * bank * where_ * smoothstep(4.0, 16.0, far) * (1.0 - e);
-        color = vec4(1.35, 1.42, 1.45, a);
-    } else if kind == STORM {
+        let bank = smoothstep(0.30, 0.85, noise(p.xz * 0.035 - vec2(0.02, 0.004) * t + 5.0));
+        let a = 0.55 * bank * where_ * smoothstep(4.0, 16.0, far) * (1.0 - edge(p.xz));
+        if a < 0.01 {
+            discard;
+        }
+        let q = p.xz * vec2(0.10, 0.065) - vec2(0.035, 0.012) * t + p.y * 2.0;
+        let wisp = fbm(q + 1.3 * fbm(q * 1.7 + t * 0.02, 2), 4);
+        color = vec4(1.35, 1.42, 1.45, a * smoothstep(0.30, 0.75, wisp));
+    }
+
+    @if(STORM) {
         let s = inside(p.xz);
-        let band = (1.0 - smoothstep(-4.0, 22.0, s)) * mix(0.5, 1.0, smoothstep(-60.0, -8.0, s));
-        let puffs = smoothstep(0.34, 0.74, dust(p.xz + p.y * 9.0));
-        color = vec4(sand(p.xz + p.y * 5.0) * (0.92 + 0.02 * p.y), 0.62 * band * puffs * smoothstep(3.0, 18.0, far));
-    } else if kind == OLD_MAP {
+        let band = (1.0 - smoothstep(-4.0, reach(p.xz) - 4.0, s)) * mix(0.5, 1.0, smoothstep(-60.0, -8.0, s));
+        let a = 0.62 * band * smoothstep(3.0, 18.0, far);
+        if a < 0.01 {
+            discard;
+        }
+        let d = dust(p.xz + p.y * 9.0);
+        color = vec4(haze_in(p.xz, d) * (0.92 + 0.02 * p.y), a * mix(smoothstep(0.34, 0.74, d), smoothstep(0.1, 0.9, d), at_sea(p.xz)));
+    }
+
+    @if(OLD_MAP) {
         // The engraving shows through the dust, and is lost again at its own rim.
         let s = inside(p.xz);
-        var veil = mix(0.26, 1.0, smoothstep(-42.0, -3.0, s));
-        veil += 1.5 * (dust(p.xz * 0.8 + 40.0) - 0.5);
-        @if(VERTEX_UVS_A) {
-            let rim = min(min(in.uv.x, 1.0 - in.uv.x), min(in.uv.y, 1.0 - in.uv.y));
-            veil = max(veil, 1.0 - smoothstep(0.0, 0.10, rim));
-        }
+        var veil = mix(0.20, 1.0, smoothstep(-42.0, -3.0, s));
+        veil += 1.5 * (fbm(p.xz * 0.028 - vec2(0.09, 0.03) * t + 40.0, 4) - 0.5);
+        let rim = min(min(vertex.uv.x, 1.0 - vertex.uv.x), min(vertex.uv.y, 1.0 - vertex.uv.y));
+        veil = max(veil, 1.0 - smoothstep(0.0, 0.10, rim));
         veil = max(clamp(veil, 0.16, 1.0), smoothstep(-8.0, 0.0, s));
         let ink = pbr.material.base_color.rgb * vec3(1.25, 1.12, 0.88);
-        color = vec4(mix(ink, sand(p.xz), veil), 1.0);
+        color = vec4(mix(ink, haze(p.xz), veil), 1.0);
     }
 
     var out: FragmentOutput;

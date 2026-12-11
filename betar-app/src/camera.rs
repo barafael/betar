@@ -22,6 +22,9 @@ impl Plugin for CameraPlugin {
     }
 }
 
+/// How far from the center of the world the camera may look.
+const REACH: f32 = 72.0;
+
 #[derive(Component)]
 pub struct View {
     pub focus: Vec2,
@@ -95,9 +98,8 @@ fn steer(
     }
     let turn = Vec2::from_angle(-view.yaw);
     view.focus += turn.rotate(pan);
-    view.focus = view
-        .focus
-        .clamp(Vec2::new(-200.0, -145.0), Vec2::new(205.0, 120.0));
+    // No further than the edge of the world, where the haze closes in.
+    view.focus = terrain::CENTER + (view.focus - terrain::CENTER).clamp_length_max(REACH);
     if !over_ui {
         let notches = match scroll.unit {
             MouseScrollUnit::Line => scroll.delta.y,
