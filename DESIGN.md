@@ -629,3 +629,417 @@ the game's opening act; keep the 18-month campaign as the "full war" mode.
 The one-line version: *Betar should not ask "which button do I press this
 month?" It should ask "what do I want to be true next month, and what will I
 make loud enough that Rome believes it?"*
+
+---
+
+# Part II — Tested against the rules, and against the sources
+
+*Added December 2026. Part I is kept as it was written. This part checks its
+claims by running the actual rules and an exhaustive search of its scenario, adds
+what a second round of research turned up, and revises the plan where the
+evidence disagrees with Part I.*
+
+> **TL;DR** — Part I's direction holds: Rome should telegraph, noise should be a
+> lever, and ground should matter. Three of its premises do not hold. First, the
+> campaign is not a slow game of patience: a bot that looks a few moves ahead
+> wins **every** game, in about seven months, mostly by storming garrisons and
+> striking coins, and it hardly ever ambushes. Second, the Beth Horon puzzle is
+> not single-solution: it has about **12.6 million** clean move sequences, and
+> it can be won without its feint. Third, "exactly one solution" is the wrong
+> target. Below are the measurements, the history that suggests the fixes, a
+> revised scenario that a solver confirms, and a reordered plan.
+
+## 10. What the measurements say
+
+All numbers come from the rules crate as committed (`0ff35a8`). The tools are
+throwaway programs outside the repo: a campaign harness that plays the public
+`betar-rules` API, and an exhaustive solver for the scenario.
+
+### 10.1 The campaign is solved by storming and minting, not by patience
+
+Part I §2.2 read the careful bot's 179 "unfinished" games as "the clock is the
+failure mode, and a good player cannot lose". A stronger player shows a
+different picture. The **lookahead** bot below tries every legal order (marches
+with all or half of the bands), plays each one out a few times with the careful
+bot, and picks the best. It sees only what the player sees and rolls fresh dice.
+
+| Bot | Games | Won | Crushed | Won by month | Ambush | Storm | Proclaim |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Careful (the existing test bot) | 300 | 121 | 0 | 9.8 | 10% | 11% | 9% |
+| Lookahead | 96 | **96** | 0 | **7.6** | **6%** | 16% | **25%** |
+
+So:
+
+- **The game is too easy for a thoughtful player**, not too slow. The 18-month
+  clock never comes into play: the winning line ends before month 8.
+- **The best play is conventional war.** Storm a garrison, raise the banner,
+  then mint coins there month after month (Proclaim gives +3 legitimacy with no
+  limit). That is the opposite of the history. Dio says the rebels "did not dare
+  try conclusions with the Romans in the open field" (69.12.3).
+- **Ambushes are a side dish** (6% of orders), because an ambush neither frees
+  a place nor earns legitimacy unless it wipes out a whole column.
+- **Waiting is not rewarded** (contrary to §2.3.8). The passive bot wins 0 games.
+  Legitimacy comes only from held places, and places are held by storming.
+
+I tried rule changes on a copy of the rules (lookahead win rate, then its
+ambush share):
+
+| Change | Careful wins | Lookahead wins | Ambush share |
+| --- | --- | --- | --- |
+| None | 121/300 | 96/96 | 6% |
+| Mint once per place | 100 | 95 | 7% |
+| Minting gives +1, not +3 | 18 | 94 | 6% |
+| Minting needs silver taken in battle (coins were overstruck on Roman coins) | 121 | 96 | 6% |
+| No storming at all | 0 | 0 | 18% |
+| No storming; each ambush cuts supply, starving garrisons nearby by 2 | 81 | 96 | 18% |
+| …plus once-per-place minting, +1 legitimacy per 3 Romans killed, and Severus (two columns of 14 in month 8) | 3 | 96 | 21% |
+
+What this says:
+
+1. **Every limit on Proclaim alone fails.** The bot just storms and mints a bit
+   later. Silver fails because storming also pays in silver.
+2. **What moves the ambush share is the way places fall.** If garrisons can
+   only be starved, by cutting the roads that feed them, ambushes double their
+   share and storming disappears. That is the historical shape: Jerusalem's
+   legion lived on convoys from the coast.
+3. **None of these makes the game hard for a good player.** Difficulty has to
+   be tuned against the lookahead bot, not the careful one: raise `TARGET`, or
+   bring Severus in earlier and stronger, until the lookahead bot wins about
+   60–75% and the careful bot about 10–25%.
+
+**Recommendation:** add the lookahead bot to `tests.rs` as the yardstick for a
+skilled player, and assert bands for both bots, as the balance test already
+does for careful.
+
+### 10.2 Rome is already predictable, but the player hardly moves it
+
+Two things were measured each month: whether the Roman marches can be
+forecast, and whether the player's orders changed them.
+
+- **The forecast is 99% accurate** after the rebels' orders, whatever the dice.
+  Only the random wander of a column with nothing to chase uses dice. Pillar 1
+  (telegraph) is therefore almost free: run `rome::next_effect` on a clone of
+  the state and draw the first move of each column. Pre-roll the wander once at
+  the start of the month, so the forecast is exact.
+- **The orders changed the forecast march in only 18–30% of column-months.**
+  Today, what the player does this month rarely redirects Rome. That is the gap
+  Pillar 2 (noise) has to close. Measure it: a working feint system should push
+  this figure well above half in the months when the player tries.
+
+### 10.3 The Beth Horon puzzle, solved exhaustively
+
+I encoded §5 as written: the board in §5.2, the pieces in §5.3, the noise
+numbers in §7.1, current combat and targeting rules, and Roman losses at the
+bottom of each range and rebel losses at the top. "Clean" means the train is
+destroyed, at most 2 bands are lost, and Betar is still hidden. The solver tries
+every order sequence (marches in steps of 2, 4 or all) over the three months
+before the train escapes.
+
+| | Result |
+| --- | --- |
+| Clean sequences | **1.26 × 10⁷** (of 4.3 × 10⁷ that end the scenario) |
+| Fewest orders for a clean win | 3: *M1 Ein Gedi Requisition; M2 Betar marches 4 to the Shephelah; M3 ambush* (the intended idea, minus the digging and hiding) |
+| Clean without any feint at Ein Gedi | **yes**, 2.2 × 10⁶ sequences |
+| Clean without Dig | yes, 6.3 × 10⁶ |
+| Clean with no loud order before the last month | no |
+| A player picking legal orders at random | 0.7% clean, 4.4% destroy the train |
+
+Four reasons it fails as a single-solution puzzle:
+
+1. **Strongest-first targeting can be turned around.** In month 1 the train and
+   escort sit at Jerusalem, next to Betar. Ambush from Betar: it hits the 6-band
+   escort and leaves it at 3, so the 4-band train is now the strongest token.
+   Every later ambush targets the train. No feint needed. ("Strongest first" is
+   a rule the player can manipulate, and should be shown as such.)
+2. **Ambushes reach neighbouring places.** Betar borders the Shephelah, so
+   Betar's 6 bands can strike the pass without marching. Two ambushes (Betar 6,
+   Shephelah 4) kill 3 + 2 = 5 ≥ 4 even on the worst dice.
+3. **Digging is never needed.** Bands at exposure 0 are already hidden and get
+   the 1.5× bonus. Prepared ground only matters at exposure 2, and nobody needs
+   to be there.
+4. **The text contradicts itself.** §7.1 has Hide lower noise by 3, which would
+   cancel the bait in §5.4's month 2. The escort's threshold (noise ≥ 2 at the
+   end of a month) already fires at the end of month 1, not month 2. And with
+   Hide lowering noise, the §5.4 line fails outright.
+
+**The geography is also off.** Beth Horon is on the road from Jerusalem down to
+the coast plain, north-west of Jerusalem ([Bethoron](https://en.wikipedia.org/wiki/Bethoron)),
+not between Herodium and the Shephelah. And supply ran up from the coast to the
+legion in Jerusalem, not down from it.
+
+### 10.4 The right target: every solution uses the concept
+
+Smith, Butler and Popović, building the Refraction puzzles, did not ask for a
+unique solution. They asked their solver to rule out **shortcut solutions**:
+any win that does not use the concept the level is meant to teach ([Quantifying
+over Play](https://grail.cs.washington.edu/wp-content/uploads/2015/08/smith2013qop.pdf)).
+Sturtevant argues for exhaustive search over a whole puzzle space for the same
+reason ([BFS as a design tool](https://webdocs.cs.ualberta.ca/~nathanst/papers/BFS-design.pdf)).
+
+For Betar the concept is: **the trap only closes after a feint has drawn the
+escort far away.** So the solver should assert:
+
+- every clean sequence contains a feint (a loud order before the strike);
+- no clean sequence exists when feints are banned;
+- a random player is clean in well under 1% of games.
+
+How many clean sequences there are does not matter, as long as all of them
+teach the lesson.
+
+## 11. What history adds
+
+### 11.1 Two acts, as Dio tells it
+
+Dio describes two phases (Roman History 69.12–13, [text](https://penelope.uchicago.edu/Thayer/E/Roman/Texts/Cassius_Dio/69*.html)):
+
+- **Act I, the hidden war.** The rebels "occupied the advantageous positions in
+  the country and strengthened them with mines and walls … and might meet
+  together unobserved under ground; and they pierced these subterranean
+  passages from above at intervals to let in air and light."
+- **Act II, Severus.** Julius Severus "did not venture to attack his opponents
+  in the open at any one point … but by intercepting small groups … and by
+  depriving them of food and shutting them up, he was able, rather slowly … to
+  crush, exhaust and exterminate them." Then "fifty of their most important
+  outposts and nine hundred and eighty-five of their most famous villages were
+  razed." Raviv and Ben David argue the archaeology supports these figures
+  ([JRA 2021](https://www.cambridge.org/core/journals/journal-of-roman-archaeology/article/cassius-dios-figures-for-the-demographic-consequences-of-the-bar-kokhba-war-exaggeration-or-reliable-account/2D9838573C499EFC816F5E1569E63B58)).
+
+**For the game:** the clock should not be a calendar. It should be **Severus's
+arrival**, after which Rome changes from chasing noise to closing in. Act II
+uses two or three columns, a search bonus, and *encirclement*: a hidden region
+whose neighbours all hold Roman columns loses grain, then bands, each month.
+That gives the careful player the defeat they currently never suffer. The
+tables in §10.1 show that a Severus wave produces crushed games at all.
+
+### 11.2 The tunnels breathed, and that was their weakness
+
+Most hiding complexes lie under villages in the Shephelah. They have narrow,
+never-straight tunnels, shafts, locking devices and traps, and served as bases
+for surprise attacks and as refuge ([overview](https://en.wikipedia.org/wiki/Bar_Kokhba_hiding_complexes);
+Kloner and Zissu; Raviv and Zissu date the oldest to before the revolt). Two
+details matter for the design:
+
+- **Ventilation was dug late, and it cost secrecy.** Once fighters and their
+  families filled a complex and lit lamps, air shafts were broken through to
+  the surface, "damaging the hiding complexes' security".
+- **Rome's answer was to find the openings.** The accepted view is that the
+  Romans smoked the complexes through the shafts. At Horvat 'Eqed an entrance
+  was found blocked with boulders, with a skeleton and a year-3 coin inside.
+
+**Mechanic: air.** A region with many bands underground for consecutive months
+needs air: its tunnels give hidden bonuses but add +1 to the search chance per
+month. A search that succeeds against a region with tunnels ≥ 2 *smokes* it:
+bands lost scale with the bands packed inside, and the tunnels drop a level.
+This gives the tunnels the trade-off they lack today. They are the star,
+but staying in one too long becomes the danger. It also makes **dispersal** a
+decision.
+
+### 11.3 At Beth Horon, the Romans fed the rebels a feint
+
+Josephus describes Cestius Gallus's retreat in 66 CE (Jewish War 2.540–555,
+[text](https://lexundria.com/j_bj/2.540-2.555/wst)):
+
+- The rebels harried the rear and flanks, but "did not so much press upon them
+  when they were in large open places". In the narrow descent of Beth Horon
+  they got ahead of the column, thrust the rear down the slopes, and covered
+  the neck of the pass with darts.
+- Cestius escaped by a **ruse**. He left 400 men at the camp to raise their
+  ensigns at the morning watch, so that the rebels believed the whole army was
+  still there. Meanwhile he marched off in silence and gained a night's lead.
+
+**For the game:**
+
+- *Ground:* a pass is where an ambush becomes a trap. Its bonus belongs to the
+  place, not to the bands, so the map needs real passes (§13).
+- *Rome can feint too.* Once players trust the telegraph, a rare Roman decoy is
+  the best possible surprise: a camp that shows standards but holds a token
+  force. Keep the telegraph *truthful about intent* (Part I's Pillar 1). Instead
+  mark a column as **unscouted** unless a hidden band stands next to it. That is
+  input randomness, information the player can buy, not a betrayal.
+- *Baggage:* to flee faster, Cestius killed the mules and abandoned the siege
+  engines, which the rebels carried off. A column that is harried twice drops
+  its train. That is loot, as Part I suggests.
+
+### 11.4 The letters: Ein Gedi fed the war, under threat
+
+The Bar Kokhba letters were sent to Yehonatan and Masabala at Ein Gedi
+([Yadin's translations](https://www.livius.org/sources/content/oriental-varia/four-letters-of-bar-kochba/),
+[more at COJS](https://cojs.org/the_bar_kokhba_letters-_day-to-day_conduct_of_the_revolt/)).
+They demand wheat after inspection and the confiscation of a landowner's crops.
+They ask for palm branches and citrons for Sukkot, "since the army is large".
+They threaten to burn the houses where Tekoan men shelter, and one reproaches the men of Ein
+Gedi: "In comfort you sit, eat and drink from the property of the House of
+Israel, and care nothing for your brothers."
+
+**For the game:** Requisition at Ein Gedi as a feint is historically apt, and it
+should cost **support** loudly, as it does. Coercion is how the revolt fed
+itself. A low-support region should start to **leak**: bands desert, or a
+villager informs (+exposure). Ein Gedi as a reluctant supply base is the
+natural home of that mechanic.
+
+### 11.5 Coins were overstruck on Roman coins
+
+The rebel state minted silver and bronze by **overstriking Roman currency**,
+with the Temple façade, the lulav and etrog, and "for the freedom of Jerusalem"
+([coinage](https://en.wikipedia.org/wiki/Bar_Kokhba_revolt_coinage)). Proclaim
+should consume silver taken from Roman dead or captured convoys. On its own this
+does not fix the minting loop (§10.1), but together with "places fall by
+starvation, not by storm" it ties legitimacy to ambushes.
+
+## 12. What other games add
+
+- **COIN's Ambush has no roll.** In Andean Abyss, an Ambush "Activates 1
+  Underground Guerrilla only and automatically succeeds (do not roll)"
+  ([rulebook 4.3](https://rally-the-troops.com/andean-abyss/info/rulebook.html)).
+  Underground versus active is the whole state, and Sweep exists to flip it.
+  **For Betar:** an ambush from hiding should have a *fixed*, previewed result.
+  Dice remain for open fights and for searches. This fixes Part I §2.3.6
+  without a deterministic mode.
+- **Input, not output, randomness.** Burgun argues output randomness "breaks up
+  strategy or planning", and Engelstein notes that input randomness lets
+  players assess the information and plan
+  ([Burgun](https://keithburgun.net/three-types-of-bad-randomness-and-one-good-one/),
+  [summary](https://gamedeveloper.com/design/randomness-and-game-design)).
+  Betar already pre-rolls the dice inside each `Effect`. Roll a month's dice at
+  its start and show them as *omens* (good or ill for each region). The rules
+  stay deterministic, and the uncertainty moves before the decision.
+- **Spirit Island's invaders are a visible schedule.** The invader cards show
+  where they explore, build and ravage, a step ahead. Reviewers stress that this
+  predictability is what makes the game playable, and difficulty comes from the
+  deck's composition, not hidden reactions
+  ([overview](https://en.wikipedia.org/wiki/Spirit_Island_(board_game))).
+  **For Betar:** show the next two Roman intents, the second one uncertain. Tune
+  difficulty by Rome's *schedule* (reinforcements, Severus), not by hiding it.
+- **Root's Woodland Alliance makes sympathy costly to trample.** Others pay
+  "outrage" for marching into or removing sympathy, and the faction starts slow
+  and builds to a crescendo ([review](https://www.meeplemountain.com/reviews/root/)).
+  **For Betar:** a column entering a high-support region pays (a band lost to
+  sniping, or −1 strength). Support then becomes area denial, a quiet feint.
+- **Into the Breach:** the developers' own aim was "something where every death
+  felt like your own fault", which led them to telegraphed attacks
+  ([interview](https://www.gamedeveloper.com/game-platforms/road-to-the-igf-subset-games-i-into-the-breach-i-)).
+  (The phrase quoted in §3.1 is the interviewer's summary, not the designers'.)
+- **Juiciness.** Kao's study (N = 3,018) compared none, medium, high and extreme
+  juiciness. None and extreme both hurt player experience
+  ([paper](https://doi.org/10.1016/j.entcom.2020.100359)). §3.12 stands.
+
+## 13. "The Ascent of Beth Horon", revised
+
+### 13.1 The board
+
+The scenario adds the seventh place that the campaign map lacks: **Beth Horon,
+the pass** on the road from Caesarea up to Jerusalem.
+
+```
+ CAESAREA ═══════════ BETH HORON ═══════════ JERUSALEM
+ [garrison 12]        (the pass)             [garrison 12, the legion: column of 8]
+    │                     ┊                     │          │
+    │                     ┊ hill track          │          │
+    │                     ┊ (rebels only)       │          │
+ SHEPHELAH ────────── BETAR ────────────────────┘      HERODIUM ──── EIN GEDI
+ [4 bands, 1 tunnel]  [6 bands, 1 tunnel]              [garrison 5]  [2 bands]
+    │                     └────────────────────────────────┤
+    └──────────────────────────────────────────────────────┘
+
+ ═══ the train's road: Caesarea (months 1-2), the pass (month 3), Jerusalem (lost)
+```
+
+- Roads: Caesarea–Pass, Pass–Jerusalem, Caesarea–Shephelah, Shephelah–Betar,
+  Jerusalem–Betar, Jerusalem–Herodium, Betar–Herodium, Herodium–Ein Gedi,
+  Shephelah–Herodium.
+- **Hill track** Betar–Pass: rebels may march along it, but columns may not use
+  it, and you cannot ambush along it. Bands must be *in* the pass to strike it.
+- **The pass is ground.** Bands in it with tunnels ≥ 2 strike at 2× instead of
+  1.5×. Tunnels are dug there, one level per month.
+- **Walls protect.** A column standing in a garrisoned town cannot be ambushed.
+  Without this rule the train could be hit while it waits at Caesarea, next to
+  the Shephelah, and the solver found two-order wins that never go near the
+  pass.
+
+### 13.2 The pieces and Rome's schedule
+
+- **The train:** 6 bands of supply, at Caesarea in months 1–2. At the end of
+  month 2 it enters the pass. At the end of month 3 it reaches Jerusalem, and
+  the scenario is lost.
+- **The escort is the legion.** The column of 8 at Jerusalem comes down to meet
+  the train in the pass at the end of month 2, unless something louder calls
+  it. It chases the loudest place with noise ≥ 2, one road per month (nearest
+  first on ties), and sweeps when it stands on its target.
+- **Noise:** Requisition and Storm +3, Recruit and Ambush +2, −1 per month.
+  Hide does not lower it: you can vanish and leave the smoke behind.
+
+### 13.3 What the solver says
+
+Same solver and rules as §10.3, with the changes above. Roman losses are at the
+bottom of each range, rebel losses at the top. "Clean": train destroyed, at
+most 2 bands lost, Betar hidden.
+
+| Check | Train of 6 (chosen) | Train of 5 |
+| --- | --- | --- |
+| Clean sequences | 3.5 × 10⁶ | 2.6 × 10⁷ |
+| Fewest orders for a clean win | 5 | 4 |
+| **Clean with no feint before the last month** | **none** | **none** |
+| Clean without any March | none | none |
+| Clean without Dig | 2.0 × 10⁶ | 1.3 × 10⁷ |
+| Clean with feints only near the legion's road | 1.9 × 10⁶ | 1.1 × 10⁷ |
+| Random legal orders: clean / train destroyed | 0.01% / 0.02% | 0.14% / 0.19% |
+
+What this means:
+
+- **The concept holds.** No clean win exists without a feint, and none exists
+  without moving bands into position. Those two are the lesson.
+- **Several feints work.** Recruiting in the Shephelah pulls the legion off its
+  road as well as requisitioning at Ein Gedi does. That is fine: the player
+  learns "make noise elsewhere", not one magic square. A far feint is safer,
+  because a near one draws the legion close to your own bands.
+- **Digging stays optional.** The pass bonus is a reward, not a requirement.
+  If the scenario should teach digging too, raise the train to 7 and run the
+  solver again.
+- **It is hard to stumble into.** One random game in ten thousand is clean.
+- **Strongest-first targeting is still the hidden mechanic.** Ambushing the
+  escort first can expose the train (§10.3). Here the losses make that line
+  costly rather than clean, so it is a near-solution, as Part I wanted.
+
+The solver should live in `betar-rules` tests and run in release mode. Each
+check takes a few minutes and a few GB, because about 1.8 million states remain
+after month 2. Keep it out of the default `cargo test`, behind `--ignored`.
+
+## 14. The plan, reordered
+
+The measurements change the order of Part I §8. Each step is small and can be
+tested on its own.
+
+1. **Yardstick (half a day).** Add the lookahead bot to `tests.rs`, and log its
+   win rate, winning month and order mix next to the careful bot's. Every later
+   step is judged by these numbers.
+2. **Telegraph (1–2 days, no rules change).** Pre-roll the month's wander, run
+   `rome::next_effect` on a clone, and draw the arrows with their reasons
+   (`rome::target` already knows them). Show an ambush's result as a fixed
+   number when striking from hiding (§12, COIN).
+3. **Places fall by hunger (2–3 days).** Garrisons are fed along roads.
+   Ambushing a column on a road cuts it, and an unfed garrison shrinks each
+   month. Storming stays possible but costly. Minting needs captured silver.
+   Retune `TARGET` against the lookahead bot (§10.1).
+4. **Ground (1–2 days).** Add Beth Horon as a seventh place, with the hill
+   track. Pass bonus as in §13.1. The campaign gains its first chokepoint.
+5. **Noise and air (2–3 days).** Noise per region (Part I Pillar 2), and air in
+   the tunnels (§11.2). Then measure how often the player's orders redirect a
+   column (§10.2). It should rise well above today's 18–30%.
+6. **Severus (1–2 days).** The second act: from a fixed month, two or three
+   strong columns hunt and encircle (§11.1). The careful bot should start
+   losing some games.
+7. **The scenario (2–3 days).** §13 behind `--scenario beth-horon`, with the
+   solver as a test, plus the replay strip and the beats in the log (Part I §6).
+
+## 15. Corrections to Part I
+
+- §2.2 and §2.3.8: a strong player wins every game by month 8; the clock is not
+  the failure mode (§10.1).
+- §3.1: the "puzzle that needs to be studied" wording is the interviewer's; the
+  designers' own line is "every death felt like your own fault".
+- §5.2: Beth Horon lies on the Jerusalem–coast road, and supplies went up to
+  Jerusalem (§10.3).
+- §5.4 and §7.1 disagree on what Hide does to noise. With §7.1's rule, the
+  intended line fails.
+- §5.7 and §7.3: the scenario has millions of clean solutions, several without
+  a feint (§10.3). Use concept constraints instead of uniqueness (§10.4).
