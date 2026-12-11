@@ -189,6 +189,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     if kind == PAINT {
         color = apply_pbr_lighting(pbr);
+        // Let some light wrap around to the far side, where it would otherwise
+        // end in a hard line. The direction is SUN in terrain.rs.
+        let facing = dot(pbr.N, normalize(vec3(-9.0, 11.0, 6.0)));
+        let wrap = smoothstep(-0.9, 0.1, facing) * (1.0 - smoothstep(0.1, 0.5, facing));
+        color = vec4(color.rgb + pbr.material.base_color.rgb * 0.5 * wrap, color.a);
         if e > 0.0 {
             color = vec4(mix(color.rgb, sand(p.xz), e), 1.0);
         }

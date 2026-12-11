@@ -4,6 +4,7 @@
 use crate::lowpoly::{Lp, Rgb, hash};
 use betar_rules::{ROADS, RegionId};
 use bevy::{platform::collections::HashMap, prelude::*};
+use std::sync::OnceLock;
 
 const STEP: f32 = 0.4;
 const X: (f32, f32) = (-48.0, 88.0);
@@ -282,44 +283,137 @@ fn color(p: Vec3, steep: f32) -> Rgb {
     )
 }
 
+/// Toward the sun, late in the afternoon over the sea.
+pub const SUN: Vec3 = Vec3::new(-9.0, 11.0, 6.0);
+
+const NX: usize = ((X.1 - X.0) / STEP) as usize + 1;
+const NZ: usize = ((Z.1 - Z.0) / STEP) as usize + 1;
+
+/// The shape of the land on a grid, and how the light falls on it.
+struct Relief {
+    heights: Vec<f32>,
+    /// Smoothed, so that no triangle shows in the shading.
+    normals: Vec<Vec3>,
+    /// 1 in the sun, 0 in the shadow of a hill. The land casts no shadow of its
+    /// own in the renderer, where its triangles would give it a jagged edge.
+    sun: Vec<f32>,
+}
+
+/// Each cell averaged with its neighbors, as `(1 2 1) / 4` along both axes.
+fn blur<T>(cells: &[T]) -> Vec<T>
+where
+    T: Copy + std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>,
+{
+    let pass = |cells: &[T], di: usize, dj: usize| -> Vec<T> {
+        let at = |i: usize, j: usize| cells[i.min(NX - 1) * NZ + j.min(NZ - 1)];
+        (0..NX * NZ)
+            .map(|c| {
+                let (i, j) = (c / NZ, c % NZ);
+                at(i, j) * 0.5
+                    + (at(i.saturating_sub(di), j.saturating_sub(dj)) + at(i + di, j + dj)) * 0.25
+            })
+            .collect()
+    };
+    pass(&pass(cells, 1, 0), 0, 1)
+}
+
+/// `cells` at any point, between the points of the grid.
+fn between<T>(cells: &[T], x: f32, z: f32) -> T
+where
+    T: Copy + std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>,
+{
+    let gx = ((x - X.0) / STEP).clamp(0.0, (NX - 1) as f32 - 0.001);
+    let gz = ((z - Z.0) / STEP).clamp(0.0, (NZ - 1) as f32 - 0.001);
+    let (i, j) = (gx as usize, gz as usize);
+    let (u, v) = (gx.fract(), gz.fract());
+    let at = |i: usize, j: usize| cells[i * NZ + j];
+    (at(i, j) * (1.0 - u) + at(i + 1, j) * u) * (1.0 - v)
+        + (at(i, j + 1) * (1.0 - u) + at(i + 1, j + 1) * u) * v
+}
+
+fn relief() -> &'static Relief {
+    static RELIEF: OnceLock<Relief> = OnceLock::new();
+    RELIEF.get_or_init(|| {
+        let spot = |c: usize| (X.0 + (c / NZ) as f32 * STEP, Z.0 + (c % NZ) as f32 * STEP);
+        let heights: Vec<f32> = (0..NX * NZ)
+            .map(|c| {
+                let (x, z) = spot(c);
+                raw_height(x, z)
+            })
+            .collect();
+        let rounded = blur(&blur(&heights));
+        let h = |i: usize, j: usize| rounded[i.min(NX - 1) * NZ + j.min(NZ - 1)];
+        let normals = (0..NX * NZ)
+            .map(|c| {
+                let (i, j) = (c / NZ, c % NZ);
+                let dx = h(i.saturating_sub(1), j) - h(i + 1, j);
+                let dz = h(i, j.saturating_sub(1)) - h(i, j + 1);
+                // Gentler than it is, so that no slope turns its back to the sun:
+                // that would end the gradient in a hard line.
+                Vec3::new(dx, 3.2 * STEP, dz)
+            })
+            .collect::<Vec<_>>();
+        // How far the sun stands above the horizon of hills, at each point.
+        let flat = SUN.xz().normalize();
+        let climb = SUN.y / SUN.xz().length();
+        let sun: Vec<f32> = (0..NX * NZ)
+            .map(|c| {
+                let (x, z) = spot(c);
+                let horizon = (2..40)
+                    .map(|k| {
+                        let d = 0.4 * k as f32;
+                        (between(&rounded, x + flat.x * d, z + flat.y * d) - rounded[c]) / d
+                    })
+                    .fold(f32::MIN, f32::max);
+                smooth(-0.35, 0.35, climb - horizon)
+            })
+            .collect();
+        Relief {
+            heights,
+            normals: blur(&blur(&blur(&normals))),
+            sun: blur(&blur(&blur(&sun))),
+        }
+    })
+}
+
+/// Which way the land faces.
+fn normal(x: f32, z: f32) -> Vec3 {
+    between(&relief().normals, x, z).normalize()
+}
+
+/// `color` in the light that falls here.
+fn lit(color: Rgb, x: f32, z: f32) -> Rgb {
+    let sun = between(&relief().sun, x, z);
+    // What is left in the shade is bluer.
+    let shade = [0.52, 0.56, 0.66];
+    std::array::from_fn(|i| color[i] * (shade[i] + (1.0 - shade[i]) * sun))
+}
+
 pub fn mesh() -> Mesh {
+    let relief = relief();
     let mut lp = Lp::default();
-    let (nx, nz) = (((X.1 - X.0) / STEP) as u32, ((Z.1 - Z.0) / STEP) as u32);
-    let at = |i: u32, j: u32| (X.0 + i as f32 * STEP, Z.0 + j as f32 * STEP);
-    let heights: Vec<f32> = (0..=nx)
-        .flat_map(|i| (0..=nz).map(move |j| at(i, j)))
-        .map(|(x, z)| raw_height(x, z))
-        .collect();
-    let h = |i: u32, j: u32| heights[(i * (nz + 1) + j) as usize];
-    for i in 0..=nx {
-        for j in 0..=nz {
+    let at = |i: usize, j: usize| (X.0 + i as f32 * STEP, Z.0 + j as f32 * STEP);
+    for i in 0..NX {
+        for j in 0..NZ {
             let (x, z) = at(i, j);
-            let dx = h(i.saturating_sub(1), j) - h((i + 1).min(nx), j);
-            let dz = h(i, j.saturating_sub(1)) - h(i, (j + 1).min(nz));
-            let n = Vec3::new(dx, 2.0 * STEP, dz).normalize();
-            let p = Vec3::new(x, h(i, j), z);
-            lp.vert(p, n, color(p, (1.0 - n.y) * 4.0));
+            let n = normal(x, z);
+            let p = Vec3::new(x, relief.heights[i * NZ + j], z);
+            lp.vert(p, n, lit(color(p, (1.0 - n.y) * 4.0), x, z));
         }
     }
-    for i in 0..nx {
-        for j in 0..nz {
+    for i in 0..NX - 1 {
+        for j in 0..NZ - 1 {
             let (x, z) = at(i, j);
             if inside(x, z) < -1.0 {
                 continue;
             }
-            let a = i * (nz + 1) + j;
-            let b = a + nz + 1;
+            let a = (i * NZ + j) as u32;
+            let b = a + NZ as u32;
             lp.face(a, a + 1, b);
             lp.face(b, a + 1, b + 1);
         }
     }
     lp.build()
-}
-
-fn normal(x: f32, z: f32) -> Vec3 {
-    let dx = raw_height(x - STEP, z) - raw_height(x + STEP, z);
-    let dz = raw_height(x, z - STEP) - raw_height(x, z + STEP);
-    Vec3::new(dx, 2.0 * STEP, dz).normalize()
 }
 
 /// Points along a road, gently winding.
@@ -360,7 +454,7 @@ pub fn roads_mesh() -> Mesh {
                     // The outer edges dip into the ground.
                     let lift = if k.abs() > 0.15 { -0.02 } else { 0.05 };
                     let at = ground(p.x, p.y) + Vec3::Y * lift;
-                    lp.vert(at, normal(p.x, p.y), [0.86, 0.79, 0.66])
+                    lp.vert(at, normal(p.x, p.y), lit([0.86, 0.79, 0.66], p.x, p.y))
                 })
                 .collect();
             if let Some(old) = last {

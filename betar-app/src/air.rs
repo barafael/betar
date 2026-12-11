@@ -6,10 +6,12 @@ use crate::terrain;
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
     light::NotShadowCaster,
-    mesh::{Indices, PrimitiveTopology},
-    pbr::{ExtendedMaterial, MaterialExtension},
+    mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology},
+    pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
-    render::render_resource::{AsBindGroup, ShaderType},
+    render::render_resource::{
+        AsBindGroup, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    },
     shader::ShaderRef,
 };
 
@@ -51,6 +53,19 @@ impl MaterialExtension for Air {
     }
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
+    }
+    fn specialize(
+        _: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        _: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        // Only the far sides cast shadows. The near sides then never shadow
+        // themselves, which would trace every triangle where the light grazes.
+        if descriptor.label.as_deref() == Some("prepass_pipeline") {
+            descriptor.primitive.cull_mode = Some(Face::Front);
+        }
+        Ok(())
     }
 }
 

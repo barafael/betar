@@ -84,11 +84,18 @@ fn setup(
         }
         .build(),
         // Late afternoon light from over the sea.
-        Transform::from_xyz(-9.0, 11.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_translation(terrain::SUN).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
     let land = [terrain::mesh(), terrain::roads_mesh()];
-    for mesh in land.into_iter().chain(terrain::scatter_meshes()) {
+    for mesh in land {
+        commands.spawn((
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(paint.0.clone()),
+            bevy::light::NotShadowCaster,
+        ));
+    }
+    for mesh in terrain::scatter_meshes() {
         commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(paint.0.clone())));
     }
     for r in RegionId::ALL {
