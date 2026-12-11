@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 pub const MONTHS: u32 = 18;
 pub const ORDERS: i32 = 3;
 /// Legitimacy at which the rebel state is established.
-pub const TARGET: i32 = 50;
+pub const TARGET: i32 = 56;
 pub const MAX_EXPOSURE: i32 = 5;
 pub const MAX_TUNNELS: i32 = 3;
 pub const MAX_SUPPORT: i32 = 5;
@@ -23,7 +23,7 @@ pub const MAX_STALE: i32 = 20;
 /// The month Julius Severus takes command, with two great columns.
 pub const SEVERUS: u32 = 9;
 /// The strength of each of his columns.
-pub const SEVERUS_STRENGTH: i32 = 14;
+pub const SEVERUS_STRENGTH: i32 = 18;
 /// What his patient searches add to the chance of finding the rebels.
 pub const THOROUGH: i32 = 10;
 
@@ -365,10 +365,11 @@ impl GameState {
         self.omen(Omen::Search(r)).percent() < self.search_chance(r)
     }
 
-    /// Whether every road out of `r` is held by a column or a garrison.
+    /// Whether a column stands on every road out of `r`. Garrisons keep to
+    /// their walls; it takes the field army to close the roads.
     pub fn encircled(&self, r: RegionId) -> bool {
         r.neighbors()
-            .all(|n| self.region(n).garrison > 0 || self.columns.iter().any(|c| c.at == n))
+            .all(|n| self.columns.iter().any(|c| c.at == n))
     }
 
     /// How badly the Romans want a region, judging only by what they can see.

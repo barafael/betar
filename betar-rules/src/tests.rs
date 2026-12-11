@@ -256,12 +256,11 @@ fn rollout(mut s: GameState, dice: &mut Dice) -> f32 {
 
 /// A skilled player: tries each order, plays each out a few times, takes the
 /// best. It sees what the player sees, and the dice it plays out are fresh.
-fn lookahead(s: &GameState, dice: &mut Dice) -> Option<(RegionId, Order)> {
-    const TRIES: u32 = 10;
+fn lookahead(s: &GameState, dice: &mut Dice, tries: u32) -> Option<(RegionId, Order)> {
     let mut best = (f32::MIN, None);
     for o in options(s) {
         let mut score = 0.0;
-        for _ in 0..TRIES {
+        for _ in 0..tries {
             let mut t = s.clone();
             let e = match o {
                 Some((at, order)) => Effect::Rebel {
@@ -295,11 +294,13 @@ struct Tally {
     orders: std::collections::BTreeMap<String, u32>,
     columns: u32,
     redirected: u32,
+    legitimacy: i32,
 }
 
 impl Tally {
     fn add(&mut self, s: &GameState, orders: &[Order], (columns, redirected): (u32, u32)) {
         self.games += 1;
+        self.legitimacy += s.legitimacy;
         match s.outcome {
             Some(Outcome::Established) => {
                 self.won += 1;
@@ -337,11 +338,12 @@ impl Tally {
             .map(|k| format!("{k} {:.0}%", self.share(k)))
             .collect();
         println!(
-            "{name}: {} games, won {:.0}% (by month {:.1}), crushed {:.0}% | {} | orders redirected {:.0}% of {} column-months",
+            "{name}: {} games, won {:.0}% (by month {:.1}), crushed {:.0}%, legitimacy {:.1} | {} | orders redirected {:.0}% of {} column-months",
             self.games,
             self.won(),
             self.won_by as f32 / self.won.max(1) as f32,
             100.0 * self.crushed as f32 / self.games as f32,
+            self.legitimacy as f32 / self.games as f32,
             mix.join(", "),
             100.0 * self.redirected as f32 / self.columns.max(1) as f32,
             self.columns,
@@ -351,7 +353,7 @@ impl Tally {
 
 /// Plays one game, noting how often the rebels' orders changed where a column
 /// was about to march.
-fn tally_game(seed: u64, skilled: bool, tally: &mut Tally) {
+fn tally_game(seed: u64, bot: Result<Bot, u32>, tally: &mut Tally) {
     let mut s = GameState {
         seed,
         ..GameState::default()
@@ -366,10 +368,9 @@ fn tally_game(seed: u64, skilled: bool, tally: &mut Tally) {
         }
         let e = match s.phase {
             Phase::Rebels => {
-                let choice = if skilled {
-                    lookahead(&s, &mut dice)
-                } else {
-                    careful(&s)
+                let choice = match bot {
+                    Ok(bot) => bot(&s),
+                    Err(tries) => lookahead(&s, &mut dice, tries),
                 };
                 match choice {
                     Some((at, order)) => {
@@ -403,10 +404,10 @@ fn tally_game(seed: u64, skilled: bool, tally: &mut Tally) {
 #[test]
 #[ignore]
 fn skill() {
-    // DESIGN.md aimed at 60-80% for the skilled player and 10-35% for the
-    // careful one; the nearest the rules came is guarded here.
+    // A ladder of skill: the same player, with ten playouts per order or
+    // one. Rules of thumb that cannot plan should rarely win.
     const ENFORCE: bool = true;
-    let run = |games: u64, skilled: bool| {
+    let run = |games: u64, bot: Result<Bot, u32>| {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get()) as u64;
         let parts: Vec<Tally> = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..threads)
@@ -414,7 +415,7 @@ fn skill() {
                     scope.spawn(move || {
                         let mut tally = Tally::default();
                         for seed in (t + 1..=games).step_by(threads as usize) {
-                            tally_game(seed, skilled, &mut tally);
+                            tally_game(seed, bot, &mut tally);
                         }
                         tally
                     })
@@ -433,32 +434,39 @@ fn skill() {
             all.won_by += p.won_by;
             all.columns += p.columns;
             all.redirected += p.redirected;
+            all.legitimacy += p.legitimacy;
             for (k, v) in p.orders {
                 *all.orders.entry(k).or_default() += v;
             }
         }
         all
     };
-    let careful = run(300, false);
+    let careful = run(300, Ok(careful));
     careful.report("careful");
-    let skilled = run(48, true);
+    let middling = run(96, Err(1));
+    middling.report("lookahead 1");
+    let skilled = run(48, Err(10));
     skilled.report("lookahead");
     if ENFORCE {
         let by = skilled.won_by as f32 / skilled.won.max(1) as f32;
         assert!(
-            (80.0..=98.0).contains(&skilled.won()),
+            (85.0..=99.0).contains(&skilled.won()),
             "a skilled player usually wins"
         );
-        assert!(by >= 11.5, "but not quickly");
-        assert!(careful.won() <= 35.0, "rules of thumb are not enough");
+        assert!(by >= 13.0, "but late");
         assert!(
-            careful.crushed * 100 >= careful.games * 3,
+            (10.0..=40.0).contains(&middling.won()),
+            "a hasty one sometimes"
+        );
+        assert!(careful.won() <= 10.0, "rules of thumb are not enough");
+        assert!(
+            careful.crushed * 100 >= careful.games * 2,
             "the revolt can be crushed"
         );
         assert!(skilled.share("Ambush") >= 12.0, "ambushes carry the war");
         assert!(skilled.share("Storm") <= 16.0, "storming is not the way");
         assert!(
-            skilled.redirected * 100 >= skilled.columns * 33,
+            skilled.redirected * 100 >= skilled.columns * 38,
             "the rebels move Rome"
         );
     }

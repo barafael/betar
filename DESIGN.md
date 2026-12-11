@@ -1071,10 +1071,12 @@ numbers below come from `cargo test --release -p betar-rules -- --ignored`.
 5. **Noise and air.** As in §13.2, in the campaign too: noise draws columns
    even from hiding. Bands that stay down for months breathe stale air (+5% a
    month to be found, up to +20%). A deep complex that is found is smoked out.
-6. **Severus.** In month 9, two columns of 14 land at Caesarea and Jerusalem.
+6. **Severus.** In month 9, two columns of 18 land at Caesarea and Jerusalem.
    His columns search the faintest sign one road away, and are 10 points
-   surer. A place whose every road is held loses a band and 2 grain a month.
-   `TARGET` is 50.
+   surer. A place with a column on every road out of it loses a band and 2
+   grain a month. Garrisons do not count: at first they did, and since they
+   stand almost everywhere, nearly every place was "encircled" every month.
+   `TARGET` is 56.
 7. **The scenario.** `--scenario beth-horon`, or from the opening dialog. A
    train cannot be ambushed while the legion stands with it. Without that rule
    the solver found clean wins with no feint: two small ambushes weaken the
@@ -1083,23 +1085,34 @@ numbers below come from `cargo test --release -p betar-rules -- --ignored`.
 
 ## 17. Where the targets landed
 
+The middle player is the lookahead bot with one playout per order instead of
+ten: the same player, in a hurry. A rules-of-thumb bot written for the new
+rules (it read the arrows, the omens and the sure ambushes) did worse than the
+old careful bot: it hid in free places, lowered its banners and starved. Hand
+rules miss the expansion game that wins. The ladder is more honest:
+
+| Playouts per order | 1 | 2 | 4 | 10 |
+| --- | --- | --- | --- | --- |
+| Wins, at `TARGET` 50 and Severus 14 | 54% | 77% | 92% | 100% |
+
 | Measure | Part II | Target | Now |
 | --- | --- | --- | --- |
-| Lookahead bot wins | 96/96, month 7.6 | 60–80%, month ≥ 11 | ~92%, month 12.2 |
-| Careful bot | 40%, never crushed | 10–35%, ≥ 3% crushed | ~0–1%, ~42% crushed |
-| Ambush share (lookahead) | 6% | ≥ 18% | ~16% |
-| Storm share (lookahead) | 16% | ≤ 8% | ~13% |
-| Orders redirect a column (lookahead) | 18–30% | ≥ 40% | ~39% |
+| Strong bot (10 playouts) wins | 96/96, month 7.6 | 60–80%, month ≥ 11 | ~94%, month 14.3 |
+| Middle bot (1 playout) wins | — | 10–35% | ~26%, month 17 |
+| Careful bot | 40%, never crushed | rarely wins, sometimes crushed | 0%, ~5% crushed |
+| Ambush share (strong) | 6% | ≥ 18% | ~15% |
+| Storm share (strong) | 16% | ≤ 8% | ~12% |
+| Orders redirect a column (strong) | 18–30% | ≥ 40% | ~44% |
 | Scenario: clean win | — | exists | yes |
 | Scenario: clean without a feint / a March | — | none | none / none |
 | Scenario: random play clean | — | < 1% | 0.2% |
 
-The two bot targets could not both be met. The careful bot's rules of thumb
-predate silver, walls, noise and Severus, and its legitimacy stalls around 33–35
-whatever the tuning. Any setting that gave it 10% made the lookahead bot win
-every game, by month 9 or 10. The rules are tuned for the strong player, and
-`skill` guards that range. A better middle bot, written for the new rules,
-would be the honest yardstick for "careful".
+No setting brought the strong bot down to 80% without pushing the middle one
+below 10%: harder settings cost the hasty player first. A player who plays
+each order out ten times is simply much better than one who does it once,
+and in this game that shows as the difference between usually winning and
+rarely winning. The rules are tuned so the strong player wins late (month 14)
+and the middle one about a quarter of the time. `skill` guards both.
 
 Storming is down but not to 8%: small garrisons fall fast, and that is
 probably right early on. Raising the walls further mostly made the lookahead
