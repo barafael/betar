@@ -21,6 +21,15 @@ pub enum Order {
 
 impl Order {
     /// How much it exposes the rebels who carry it out.
+    /// How loud it is: what the Romans will hear of, even from hiding.
+    pub fn noise(self) -> i32 {
+        match self {
+            Order::Requisition | Order::Proclaim | Order::Storm => 3,
+            Order::Recruit | Order::Ambush => 2,
+            _ => 0,
+        }
+    }
+
     fn exposure(self) -> i32 {
         match self {
             Order::Recruit => 1,
@@ -333,7 +342,9 @@ fn lower_banner(s: &mut GameState, r: RegionId) {
 
 fn rebel_order(s: &mut GameState, r: RegionId, order: Order, rolls: [Roll; 2]) {
     s.orders -= 1;
-    s.region_mut(r).acted = true;
+    let reg = s.region_mut(r);
+    reg.acted = true;
+    reg.noise = (reg.noise + order.noise()).min(MAX_NOISE);
     let name = r.name();
     match order {
         Order::Hide => {
@@ -435,7 +446,8 @@ pub fn find_chance(reg: &Region) -> i32 {
     if reg.free {
         100
     } else {
-        (10 + 20 * reg.exposure - 10 * reg.tunnels).clamp(0, 100)
+        let stale = (reg.down * 5).min(MAX_STALE);
+        (10 + 20 * reg.exposure - 10 * reg.tunnels + stale).clamp(0, 100)
     }
 }
 
@@ -467,6 +479,18 @@ fn sweep(s: &mut GameState, i: usize, [search, rebel_roll, roman_roll]: [Roll; 3
         s.say(format!(
             "Romans attack {name}: {lost} rebel and {kill} Roman bands lost."
         ));
+        // Found in a deep complex, the bands are smoked out of it.
+        if reg.tunnels >= 2 && s.region(r).fighters > 0 {
+            let choked = (s.region(r).fighters / 3).max(1);
+            let reg = s.region_mut(r);
+            reg.fighters -= choked;
+            reg.tunnels -= 1;
+            reg.down = 0;
+            s.rebel_losses += choked;
+            s.say(format!(
+                "{name}: fires are lit at the tunnel mouths. {choked} bands choke, and a tunnel falls in."
+            ));
+        }
     }
     // Nobody left to hold it: the Romans take the place back.
     if s.region(r).fighters <= 0 && s.columns[i].strength > 0 {
@@ -540,6 +564,9 @@ fn end_month(s: &mut GameState) {
         if !reg.acted {
             reg.exposure = (reg.exposure - 1).max(0);
         }
+        reg.noise = (reg.noise - 1).max(0);
+        let below = reg.fighters > 0 && reg.hidden() && reg.tunnels > 0;
+        reg.down = if below { reg.down + 1 } else { 0 };
         if reg.free {
             reg.exposure = reg.exposure.max(2);
         }

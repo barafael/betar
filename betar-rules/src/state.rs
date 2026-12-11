@@ -16,6 +16,10 @@ pub const STARVING: i32 = 2;
 pub const MINT_COST: i32 = 2;
 /// Roman bands killed in an ambush for each point of legitimacy.
 pub const GLORY: i32 = 3;
+/// How loud a place can get: smoke, fires and talk the Romans hear of.
+pub const MAX_NOISE: i32 = 3;
+/// The most that stale air in the tunnels adds to the chance of being found.
+pub const MAX_STALE: i32 = 20;
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Region {
@@ -33,6 +37,10 @@ pub struct Region {
     pub cut: bool,
     /// Coins were struck here since the banner was raised.
     pub minted: bool,
+    /// What the Romans hear of here, 0..=3, hidden or not. Fades by 1 a month.
+    pub noise: i32,
+    /// Months the bands here have stayed down in the tunnels.
+    pub down: i32,
 }
 
 impl Region {
@@ -129,6 +137,8 @@ impl Default for GameState {
             acted: false,
             cut: false,
             minted: false,
+            noise: 0,
+            down: 0,
         };
         Self {
             regions: [
@@ -265,6 +275,11 @@ impl GameState {
         crate::Roll::from_hash(h ^ (h >> 31))
     }
 
+    /// How much the stale air in the tunnels adds to the chance of being found.
+    pub fn stale(&self, r: RegionId) -> i32 {
+        (self.region(r).down * 5).min(MAX_STALE)
+    }
+
     /// Whether a Roman search of `r` would find the rebels this month.
     pub fn search_finds(&self, r: RegionId) -> bool {
         self.omen(Omen::Search(r)).percent() < crate::find_chance(self.region(r))
@@ -273,10 +288,12 @@ impl GameState {
     /// How badly the Romans want a region, judging only by what they can see.
     pub fn alarm(&self, r: RegionId) -> i32 {
         let reg = self.region(r);
+        // Rumors carry even from places the Romans cannot see into.
+        let heard = reg.noise * 2;
         if reg.exposure < 2 && reg.garrison > 0 {
-            return 0;
+            return heard;
         }
-        reg.exposure * 2 + if reg.free { 4 } else { 0 } + i32::from(reg.garrison == 0)
+        heard + reg.exposure * 2 + if reg.free { 4 } else { 0 } + i32::from(reg.garrison == 0)
     }
 }
 

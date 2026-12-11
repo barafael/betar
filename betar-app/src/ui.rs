@@ -5,8 +5,8 @@ use crate::session::Session;
 use crate::terrain::{BUILD, region_pos};
 use crate::units::ColumnView;
 use betar_rules::{
-    Holder, MAX_EXPOSURE, MAX_SUPPORT, MAX_TUNNELS, MINT_COST, MONTHS, ORDERS, Order, Outcome,
-    Phase, RegionId, STARVING, TARGET, Why, find_chance, preview, reinforcements, rome,
+    Holder, MAX_EXPOSURE, MAX_NOISE, MAX_SUPPORT, MAX_TUNNELS, MINT_COST, MONTHS, ORDERS, Order,
+    Outcome, Phase, RegionId, STARVING, TARGET, Why, find_chance, preview, reinforcements, rome,
 };
 use bevy::prelude::*;
 use bevy_egui::{
@@ -432,6 +432,27 @@ fn region_panel(mut contexts: EguiContexts, mut session: ResMut<Session>) {
                                 ui.label("Support");
                                 pips(ui, reg.support, MAX_SUPPORT, JUDEAN);
                                 ui.end_row();
+                                ui.label("Noise").on_hover_text(
+                                    "What the Romans hear of here, even from hiding. \
+                                     Draws columns; fades by 1 a month.",
+                                );
+                                pips(ui, reg.noise, MAX_NOISE, ROMAN);
+                                ui.end_row();
+                                if reg.down > 0 {
+                                    ui.label("Air").on_hover_text(
+                                        "The longer the bands stay down in the tunnels, the \
+                                         staler the air, and the easier they are to find.",
+                                    );
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "stale, {} months: +{}% to be found",
+                                            reg.down,
+                                            s.stale(r)
+                                        ))
+                                        .color(ROMAN),
+                                    );
+                                    ui.end_row();
+                                }
                             });
                         if reg.fighters > 0 {
                             let finds = s.search_finds(r);

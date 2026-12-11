@@ -1,7 +1,9 @@
 //! Wind and weather: the shader that moves things, and what drifts on the air.
 
 use crate::lowpoly::{Lp, hash};
+use crate::session::Session;
 use crate::terrain;
+use betar_rules::RegionId;
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
     light::NotShadowCaster,
@@ -222,7 +224,7 @@ impl Plugin for AirPlugin {
         app.add_plugins(MaterialPlugin::<AirMaterial>::default())
             .add_systems(PreStartup, (load_old_map, make_paint).chain())
             .add_systems(Startup, setup)
-            .add_systems(Update, (drift, fly, smoke));
+            .add_systems(Update, (drift, fly, smoke, signal));
     }
 }
 
@@ -239,7 +241,12 @@ struct Gull {
 struct Smoke {
     hearth: Vec3,
     phase: f32,
+    size: f32,
 }
+
+/// Smoke over a place, as thick as the noise there.
+#[derive(Component)]
+struct Signal(RegionId);
 
 fn setup(
     mut commands: Commands,
@@ -338,7 +345,25 @@ fn setup(
                 Smoke {
                     hearth: terrain::ground(v.x, v.y) + Vec3::Y * 0.3,
                     phase: i as f32 / 6.0 + 0.13 * n as f32,
+                    size: 1.0,
                 },
+            ));
+        }
+    }
+    for r in RegionId::ALL {
+        let c = terrain::region_pos(r).xz() + Vec2::new(-0.6, -1.8) * terrain::BUILD;
+        for i in 0..10 {
+            commands.spawn((
+                Mesh3d(puff.clone()),
+                MeshMaterial3d(haze.clone()),
+                NotShadowCaster,
+                Transform::from_scale(Vec3::ZERO),
+                Smoke {
+                    hearth: terrain::ground(c.x, c.y) + Vec3::Y * 0.2,
+                    phase: i as f32 / 10.0 + 0.37 * r.idx() as f32,
+                    size: 0.0,
+                },
+                Signal(r),
             ));
         }
     }
@@ -452,7 +477,16 @@ fn fly(time: Res<Time>, mut gulls: Query<(&Gull, &mut Transform)>) {
 fn smoke(time: Res<Time>, mut puffs: Query<(&Smoke, &mut Transform)>) {
     for (s, mut tf) in &mut puffs {
         let t = (time.elapsed_secs() * 0.13 + s.phase).fract();
-        tf.translation = s.hearth + Vec3::new(1.5 * t * t, 2.4 * t, 0.5 * t * t);
-        tf.scale = Vec3::splat((0.07 + 0.36 * t) * (1.0 - t * t * t));
+        let k = s.size.sqrt().max(0.5);
+        tf.translation = s.hearth + Vec3::new(1.5 * t * t, 2.4 * t, 0.5 * t * t) * k;
+        tf.scale = Vec3::splat((0.07 + 0.36 * t) * (1.0 - t * t * t) * s.size);
+    }
+}
+
+/// Noisy places smoke, thicker the louder they are.
+fn signal(session: Res<Session>, time: Res<Time>, mut puffs: Query<(&Signal, &mut Smoke)>) {
+    for (Signal(r), mut s) in &mut puffs {
+        let goal = session.state.region(*r).noise as f32 * 1.5;
+        s.size.smooth_nudge(&goal, 2.0, time.delta_secs());
     }
 }
