@@ -118,12 +118,16 @@ pub fn preview(s: &GameState, r: RegionId, order: Order) -> Result<String, RuleE
         Order::Ambush => {
             let c = s.ambush_target(r).expect("checked");
             let o = s.odds(r, c.strength, false);
+            let (kill, lose) = if reg.hidden() {
+                let (k, l) = o.sure();
+                (format!("{k}"), format!("{l}"))
+            } else {
+                (range(o.romans), range(o.rebels))
+            };
             format!(
-                "Column of {} at {}: kill {}, lose {}. +{exposed} exposure",
+                "Column of {} at {}: kill {kill}, lose {lose}. +{exposed} exposure",
                 c.strength,
                 c.at.name(),
-                range(o.romans),
-                range(o.rebels)
             )
         }
         Order::Storm => {
@@ -200,6 +204,9 @@ pub fn apply_effect(s: &mut GameState, effect: &Effect) -> Result<(), RuleError>
         Effect::EndRebelPhase => s.phase = Phase::Romans,
         Effect::MoveColumn { column, to } => {
             let i = ready_column(s, column)?;
+            let why = crate::rome::decide(s)
+                .filter(|(c, _, _)| c.id == column)
+                .map(|(_, _, why)| why);
             let c = &mut s.columns[i];
             if c.moved {
                 return Err(RuleError::AlreadyActed);
@@ -207,8 +214,17 @@ pub fn apply_effect(s: &mut GameState, effect: &Effect) -> Result<(), RuleError>
             if !c.at.borders(to) {
                 return Err(RuleError::TooFar);
             }
+            let (from, strength) = (c.at, c.strength);
             c.at = to;
             c.moved = true;
+            if let Some(why) = why {
+                s.say(format!(
+                    "A column of {strength} marches from {} to {}, {}.",
+                    from.name(),
+                    to.name(),
+                    why.told()
+                ));
+            }
         }
         Effect::RestColumn { column } => {
             let i = ready_column(s, column)?;
@@ -263,14 +279,18 @@ fn battle(s: &mut GameState, r: RegionId, romans: i32, rebels: i32) {
 }
 
 /// A rebel attack out of `r` on Romans at `at`. Returns Roman and rebel losses.
+/// Without rolls, the result is the sure one of an attack from hiding.
 fn attack(
     s: &mut GameState,
     r: RegionId,
     at: RegionId,
     odds: Odds,
-    rolls: [Roll; 2],
+    rolls: Option<[Roll; 2]>,
 ) -> (i32, i32) {
-    let (romans, rebels) = (rolls[0].within(odds.romans), rolls[1].within(odds.rebels));
+    let (romans, rebels) = match rolls {
+        Some(rolls) => (rolls[0].within(odds.romans), rolls[1].within(odds.rebels)),
+        None => odds.sure(),
+    };
     battle(s, r, romans, rebels);
     s.clashes.push(at);
     (romans, rebels)
@@ -312,7 +332,8 @@ fn rebel_order(s: &mut GameState, r: RegionId, order: Order, rolls: [Roll; 2]) {
         Order::Ambush => {
             let c = s.ambush_target(r).expect("checked").clone();
             let odds = s.odds(r, c.strength, false);
-            let (romans, rebels) = attack(s, r, c.at, odds, rolls);
+            let sure = s.region(r).hidden();
+            let (romans, rebels) = attack(s, r, c.at, odds, (!sure).then_some(rolls));
             expose(s, r, order.exposure());
             s.say(format!(
                 "Ambush near {}: {romans} Roman and {rebels} rebel bands lost.",
@@ -324,7 +345,7 @@ fn rebel_order(s: &mut GameState, r: RegionId, order: Order, rolls: [Roll; 2]) {
         }
         Order::Storm => {
             let odds = s.odds(r, s.region(r).garrison, true);
-            let (romans, rebels) = attack(s, r, r, odds, rolls);
+            let (romans, rebels) = attack(s, r, r, odds, Some(rolls));
             s.region_mut(r).garrison -= romans;
             expose(s, r, order.exposure());
             s.say(format!(
@@ -382,7 +403,8 @@ fn sweep(s: &mut GameState, i: usize, [search, rebel_roll, roman_roll]: [Roll; 3
     let strength = s.columns[i].strength;
     let reg = s.region(r).clone();
     if reg.fighters > 0 {
-        if search.percent() >= find_chance(&reg) {
+        let _ = search;
+        if !s.search_finds(r) {
             s.say(format!("Romans search {name} and find only empty houses."));
             if rebel_roll.percent() < 50 {
                 s.region_mut(r).support = (reg.support - 1).max(0);

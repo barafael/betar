@@ -22,7 +22,7 @@ impl Session {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64);
         Self {
-            state: GameState::default(),
+            state: GameState::new(seed),
             record: vec![],
             selected: None,
             show_help: true,
@@ -49,7 +49,7 @@ impl Session {
     }
 
     pub fn roman_step(&mut self) {
-        let effect = rome::next_effect(&self.state, &mut self.dice);
+        let effect = rome::next_effect(&self.state);
         self.submit(effect);
     }
 }

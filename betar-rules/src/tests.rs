@@ -3,7 +3,10 @@ use crate::*;
 type Bot = fn(&GameState) -> Option<(RegionId, Order)>;
 
 fn play(seed: u64, bot: Bot) -> (GameState, Vec<Effect>) {
-    let mut s = GameState::default();
+    let mut s = GameState {
+        seed,
+        ..GameState::default()
+    };
     let mut dice = Dice::new(seed);
     let mut record = vec![];
     while s.outcome.is_none() {
@@ -16,7 +19,7 @@ fn play(seed: u64, bot: Bot) -> (GameState, Vec<Effect>) {
                 },
                 None => Effect::EndRebelPhase,
             },
-            Phase::Romans => rome::next_effect(&s, &mut dice),
+            Phase::Romans => rome::next_effect(&s),
         };
         apply_effect(&mut s, &e).expect("legal effect");
         record.push(e);
@@ -127,13 +130,16 @@ fn balance() {
     assert!((90..=240).contains(&won[2]), "winnable, but not a given");
 }
 
-/// The record alone reproduces the game, also after a trip through text.
+/// The seed and the record reproduce the game, also after a trip through text.
 #[test]
 fn replay_converges() {
     let (end, record) = play(7, careful);
     let text = ron::to_string(&record).unwrap();
     let record: Vec<Effect> = ron::from_str(&text).unwrap();
-    let mut s = GameState::default();
+    let mut s = GameState {
+        seed: 7,
+        ..GameState::default()
+    };
     for e in &record {
         apply_effect(&mut s, e).unwrap();
     }
@@ -217,7 +223,7 @@ fn rollout(mut s: GameState, dice: &mut Dice) -> f32 {
                 },
                 None => Effect::EndRebelPhase,
             },
-            Phase::Romans => rome::next_effect(&s, dice),
+            Phase::Romans => rome::next_effect(&s),
         };
         apply_effect(&mut s, &e).expect("legal effect");
     }
@@ -258,23 +264,7 @@ fn lookahead(s: &GameState, dice: &mut Dice) -> Option<(RegionId, Order)> {
 
 /// Where each column would march first this Roman phase.
 fn forecast(s: &GameState) -> Vec<Option<RegionId>> {
-    let mut s = s.clone();
-    let mut dice = Dice::new(999);
-    if s.phase == Phase::Rebels {
-        apply_effect(&mut s, &Effect::EndRebelPhase).expect("legal effect");
-    }
-    let ids: Vec<_> = s.columns.iter().map(|c| c.id).collect();
-    let mut first = vec![None; ids.len()];
-    while s.outcome.is_none() && s.phase == Phase::Romans {
-        let e = rome::next_effect(&s, &mut dice);
-        if let Effect::MoveColumn { column, to } = e
-            && let Some(i) = ids.iter().position(|&id| id == column)
-        {
-            first[i].get_or_insert(to);
-        }
-        apply_effect(&mut s, &e).expect("legal effect");
-    }
-    first
+    rome::forecast(s).iter().map(|i| i.to).collect()
 }
 
 #[derive(Default)]
@@ -343,7 +333,10 @@ impl Tally {
 /// Plays one game, noting how often the rebels' orders changed where a column
 /// was about to march.
 fn tally_game(seed: u64, skilled: bool, tally: &mut Tally) {
-    let mut s = GameState::default();
+    let mut s = GameState {
+        seed,
+        ..GameState::default()
+    };
     let mut dice = Dice::new(seed);
     let mut orders = vec![];
     let (mut columns, mut redirected) = (0, 0);
@@ -379,7 +372,7 @@ fn tally_game(seed: u64, skilled: bool, tally: &mut Tally) {
                     }
                 }
             }
-            Phase::Romans => rome::next_effect(&s, &mut dice),
+            Phase::Romans => rome::next_effect(&s),
         };
         apply_effect(&mut s, &e).expect("legal effect");
     }
@@ -450,4 +443,54 @@ fn skill() {
         assert!(skilled.share("Ambush") >= 18.0, "ambushes carry the war");
         assert!(skilled.share("Storm") <= 8.0, "storming is a last resort");
     }
+}
+
+/// Rome's dice are known in advance, so the forecast is what happens.
+#[test]
+fn forecast_comes_true() {
+    for seed in 1..=40 {
+        let mut s = GameState {
+            seed,
+            ..GameState::default()
+        };
+        let mut dice = Dice::new(seed);
+        while s.outcome.is_none() {
+            if s.phase == Phase::Rebels {
+                match careful(&s) {
+                    Some((at, order)) => {
+                        let rolls = dice.rolls();
+                        apply_effect(&mut s, &Effect::Rebel { at, order, rolls }).unwrap();
+                    }
+                    None => {
+                        let foretold = rome::forecast(&s);
+                        apply_effect(&mut s, &Effect::EndRebelPhase).unwrap();
+                        let mut seen = vec![];
+                        while s.phase == Phase::Romans && s.outcome.is_none() {
+                            let e = rome::next_effect(&s);
+                            if let Effect::MoveColumn { column, to } = e
+                                && !seen.contains(&column)
+                            {
+                                seen.push(column);
+                                let i = foretold.iter().find(|i| i.column == column).unwrap();
+                                assert_eq!(i.to, Some(to));
+                            }
+                            apply_effect(&mut s, &e).unwrap();
+                        }
+                    }
+                }
+            } else {
+                let e = rome::next_effect(&s);
+                apply_effect(&mut s, &e).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn ambush_from_hiding_is_sure() {
+    let odds = Odds {
+        romans: (2, 5),
+        rebels: (1, 3),
+    };
+    assert_eq!(odds.sure(), (4, 1));
 }

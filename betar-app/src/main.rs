@@ -4,6 +4,7 @@ mod air;
 mod buildings;
 mod camera;
 mod dev;
+mod intent;
 mod lowpoly;
 mod scene;
 mod session;
@@ -32,6 +33,7 @@ fn main() {
             air::AirPlugin,
             camera::CameraPlugin,
             units::UnitsPlugin,
+            intent::IntentPlugin,
             ui::UiPlugin,
             dev::DevPlugin,
         ))

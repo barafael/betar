@@ -6,7 +6,7 @@ use crate::terrain::{BUILD, region_pos};
 use crate::units::ColumnView;
 use betar_rules::{
     Holder, MAX_EXPOSURE, MAX_SUPPORT, MAX_TUNNELS, MONTHS, ORDERS, Order, Outcome, Phase,
-    RegionId, TARGET, find_chance, preview, reinforcements,
+    RegionId, TARGET, Why, find_chance, preview, reinforcements, rome,
 };
 use bevy::prelude::*;
 use bevy_egui::{
@@ -203,6 +203,12 @@ fn labels(
         let q = camera.world_to_viewport(tf, p).ok()?;
         Some(egui::pos2(q.x, q.y))
     };
+    let planning = session.state.phase == Phase::Rebels && session.state.outcome.is_none();
+    let intents = if planning {
+        rome::forecast(&session.state)
+    } else {
+        vec![]
+    };
     for (view, at) in &columns {
         if let (Some(pos), Some(c)) = (
             spot(at.translation() + Vec3::Y * 1.15),
@@ -220,7 +226,25 @@ fn labels(
                         .corner_radius(8)
                         .inner_margin(egui::vec2(7.0, 1.0))
                         .show(ui, |ui| {
-                            ui.label(bold(c.strength.to_string(), 16.0).color(Color32::WHITE))
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 5.0;
+                                ui.label(bold(c.strength.to_string(), 16.0).color(Color32::WHITE));
+                                let plan = intents.iter().find(|i| i.column == c.id);
+                                if let Some(plan) = plan {
+                                    let what = match plan.to {
+                                        Some(to) => format!("to {}", to.name()),
+                                        None if plan.why == Why::Rest => "rests".into(),
+                                        None => "searches".into(),
+                                    };
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(what).size(13.0).color(PAPER),
+                                        )
+                                        .extend(),
+                                    )
+                                    .on_hover_text(format!("Next: {}", plan.why.told()));
+                                }
+                            });
                         });
                 });
         }
@@ -394,10 +418,18 @@ fn region_panel(mut contexts: EguiContexts, mut session: ResMut<Session>) {
                                 ui.end_row();
                             });
                         if reg.fighters > 0 {
-                            let text =
-                                format!("A Roman search would find you: {}%", find_chance(reg));
+                            let finds = s.search_finds(r);
+                            let text = format!(
+                                "A Roman search this month {} find you",
+                                if finds { "would" } else { "would not" },
+                            );
+                            let color = if finds { ROMAN } else { FADED };
                             ui.vertical_centered(|ui| {
-                                ui.label(RichText::new(text).size(14.0).color(FADED))
+                                ui.label(RichText::new(text).size(14.0).color(color))
+                                    .on_hover_text(format!(
+                                        "Rome's dice for this month are known. The odds were {}%.",
+                                        find_chance(reg)
+                                    ))
                             });
                         }
                         ui.separator();

@@ -98,6 +98,8 @@ pub struct GameState {
     pub log: Vec<(u32, String)>,
     /// Every place fighting happened, in order. The view watches it grow.
     pub clashes: Vec<RegionId>,
+    /// Where the omens come from.
+    pub seed: u64,
     pub(crate) next_column: u32,
 }
 
@@ -139,12 +141,21 @@ impl Default for GameState {
             rebel_losses: 0,
             log: vec![(1, "Hadrian has left the East. The time has come.".into())],
             clashes: vec![],
+            seed: 1,
             next_column: 1,
         }
     }
 }
 
 impl GameState {
+    /// A new war, whose omens come from `seed`.
+    pub fn new(seed: u64) -> Self {
+        Self {
+            seed,
+            ..Self::default()
+        }
+    }
+
     pub fn region(&self, r: RegionId) -> &Region {
         &self.regions[r.idx()]
     }
@@ -211,6 +222,27 @@ impl GameState {
         }
     }
 
+    /// Rome's dice for this month, fixed by the game's seed, so that what
+    /// the Romans will do can be foreseen.
+    pub fn omen(&self, what: Omen) -> crate::Roll {
+        let what = match what {
+            Omen::Search(r) => 100 + r.idx() as u64,
+            Omen::Patrol(c) => 1_000 + u64::from(c.0),
+            Omen::Battle(c, k) => 100_000 + u64::from(c.0) * 8 + k,
+        };
+        let mut h =
+            self.seed ^ (u64::from(self.month) << 40) ^ what.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        // splitmix64
+        h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        crate::Roll::from_hash(h ^ (h >> 31))
+    }
+
+    /// Whether a Roman search of `r` would find the rebels this month.
+    pub fn search_finds(&self, r: RegionId) -> bool {
+        self.omen(Omen::Search(r)).percent() < crate::find_chance(self.region(r))
+    }
+
     /// How badly the Romans want a region, judging only by what they can see.
     pub fn alarm(&self, r: RegionId) -> i32 {
         let reg = self.region(r);
@@ -221,8 +253,27 @@ impl GameState {
     }
 }
 
+/// What an omen decides.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Omen {
+    /// Whether a search of the place finds the rebels.
+    Search(RegionId),
+    /// Where a column with nothing to chase goes.
+    Patrol(ColumnId),
+    /// The losses when a column attacks.
+    Battle(ColumnId, u64),
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Odds {
     pub romans: (i32, i32),
     pub rebels: (i32, i32),
+}
+
+impl Odds {
+    /// The result of an attack from hiding, which leaves nothing to chance:
+    /// the middle of the Roman losses, the least of the rebels'.
+    pub fn sure(&self) -> (i32, i32) {
+        ((self.romans.0 + self.romans.1 + 1) / 2, self.rebels.0)
+    }
 }

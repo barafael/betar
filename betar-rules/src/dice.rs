@@ -22,6 +22,13 @@ impl Roll {
     }
 }
 
+impl Roll {
+    /// A roll drawn from a hash.
+    pub(crate) fn from_hash(h: u64) -> Self {
+        Roll((((h >> 32) * 100) >> 32) as u8)
+    }
+}
+
 /// The local source of dice. Never consulted when applying effects.
 #[derive(Clone, Debug)]
 pub struct Dice(ChaCha8Rng);
