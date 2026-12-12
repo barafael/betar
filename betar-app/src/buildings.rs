@@ -6,7 +6,7 @@
 use crate::lowpoly::{Lp, Rgb, hash};
 use crate::terrain::{bush, cypress, ground, olive, palm, rocks};
 use betar_rules::RegionId;
-use bevy::prelude::*;
+use bevy::{math::vec3 as v, prelude::*};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 const LIMESTONE: Rgb = [0.79, 0.75, 0.67];
@@ -15,13 +15,11 @@ const MUDBRICK: Rgb = [0.65, 0.56, 0.44];
 const WALL: Rgb = [0.70, 0.65, 0.56];
 const TILE: Rgb = [0.50, 0.34, 0.27];
 const DARK: Rgb = [0.22, 0.16, 0.12];
-const WOOD: Rgb = [0.38, 0.30, 0.22];
+pub const WOOD: Rgb = [0.38, 0.30, 0.22];
+/// Undyed wool and linen: tents, sails.
+pub const CREAM: Rgb = [0.78, 0.74, 0.65];
 const POOL: Rgb = [0.27, 0.40, 0.40];
 const LEATHER: Rgb = [0.55, 0.42, 0.31];
-
-fn v(x: f32, y: f32, z: f32) -> Vec3 {
-    Vec3::new(x, y, z)
-}
 
 fn put(x: f32, z: f32, yaw: f32) -> Transform {
     Transform::from_xyz(x, 0.0, z).with_rotation(Quat::from_rotation_y(yaw))
@@ -462,12 +460,7 @@ fn shephelah(l: &mut Lp) {
         (1.8, -2.2, 0.6, 8),
         (2.5, -0.6, 0.5, 5),
     ] {
-        l.blob(
-            v(x, 0.05, z),
-            v(1.0, 0.75, 0.9) * s,
-            [0.78, 0.74, 0.65],
-            seed,
-        );
+        l.blob(v(x, 0.05, z), v(1.0, 0.75, 0.9) * s, CREAM, seed);
         l.cuboid(
             v(x - 0.3 * s, 0., z + 0.84 * s),
             v(0.24, 0.26, 0.1) * s,

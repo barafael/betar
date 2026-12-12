@@ -1,13 +1,13 @@
 //! The interface, in egui.
 
 use crate::camera::View;
-use crate::session::Session;
+use crate::session::{self, NewGame, Screen, Session};
 use crate::terrain::{BUILD, region_pos};
 use crate::units::ColumnView;
 use betar_rules::{
     GameState, Goal, Holder, Kind, MAX_EXPOSURE, MAX_NOISE, MAX_SUPPORT, MAX_TUNNELS, MINT_COST,
-    MONTHS, ORDERS, Order, Outcome, Phase, Posture, RegionId, SEVERUS, STARVING, TARGET, Why,
-    dilemma, preview, reinforcements, rome,
+    MONTHS, ORDERS, Order, Outcome, Posture, Region, RegionId, SEVERUS, STARVING, TARGET, Why,
+    dilemma, news, posture_preview, preview, rome,
 };
 use bevy::prelude::*;
 use bevy_egui::{
@@ -33,40 +33,16 @@ fn holder_look(holder: Holder) -> (&'static str, Color32) {
     }
 }
 
-pub const ORDERS_LIST: [(Order, &str, KeyCode); 4] = [
-    (Order::Hide, "Go to ground", KeyCode::Digit1),
-    (Order::Ambush, "Ambush a column", KeyCode::Digit2),
-    (Order::Storm, "Storm the garrison", KeyCode::Digit3),
-    (Order::Proclaim, "Mint coins", KeyCode::Digit4),
+/// The keys for the simple orders, in the order of [`Order::SIMPLE`].
+const KEYS: [KeyCode; 4] = [
+    KeyCode::Digit1,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
 ];
 
-/// What a posture would do in a place each month, in words.
-fn posture_effect(s: &GameState, r: RegionId, p: Posture) -> String {
-    let reg = s.region(r);
-    match p {
-        Posture::LieLow => "Keep still: exposure falls by 1 more each month.".into(),
-        Posture::Dig if reg.tunnels >= MAX_TUNNELS => "The tunnels are complete.".into(),
-        Posture::Dig => "+1 tunnel a month: harder to find, better cover. Quiet.".into(),
-        Posture::Forage if reg.support == 0 => "The villages are stripped bare.".into(),
-        Posture::Forage => format!(
-            "+{} grain a month, -1 support. Noisy: the Romans hear of it.",
-            r.requisition()
-        ),
-        Posture::Recruit => match s.recruits(r) {
-            0 if s.arms == 0 => "No weapons to arm recruits with.".into(),
-            0 => "Nobody here will join.".into(),
-            n => format!("+{n} fighters a month for {n} weapons, -1 support, +1 exposure. Noisy."),
-        },
-    }
-}
-
-/// The column foretold to walk the road between `r` and `road` this month.
-fn foretold_on(s: &GameState, r: RegionId, road: RegionId) -> Option<i32> {
-    rome::forecast(s).into_iter().find_map(|i| {
-        let to = i.to?;
-        let walks = (i.from == r && to == road) || (i.from == road && to == r);
-        walks.then(|| s.column(i.column).map(|c| c.strength))?
-    })
+fn seen(reg: &Region) -> &'static str {
+    if reg.hidden() { "hidden" } else { "seen" }
 }
 
 pub struct UiPlugin;
@@ -171,10 +147,6 @@ fn lower_first(s: &str) -> String {
         .unwrap_or_default()
 }
 
-fn signed(n: i32) -> String {
-    format!("{n:+}")
-}
-
 /// Filled and empty pips.
 fn pips(ui: &mut Ui, n: i32, max: i32, color: Color32) {
     let (rect, _) =
@@ -189,23 +161,43 @@ fn pips(ui: &mut Ui, n: i32, max: i32, color: Color32) {
     }
 }
 
-fn hotkeys(keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<Session>) {
-    if session.show_help || session.state.outcome.is_some() {
+/// Ends the month, or brings its dilemma back up if it is still open.
+fn end_month(session: &mut Session, screen: &mut Screen) {
+    if !session.end_month() {
+        screen.dilemma_aside = false;
+    }
+}
+
+fn hotkeys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut session: ResMut<Session>,
+    mut screen: ResMut<Screen>,
+) {
+    if screen.show_help || session.state().outcome.is_some() {
         return;
     }
     if keys.any_just_pressed([KeyCode::Space, KeyCode::Enter]) {
-        session.end_month();
+        end_month(&mut session, &mut screen);
     }
     if keys.just_pressed(KeyCode::Escape) {
-        session.selected = None;
+        screen.selected = None;
     }
-    if let Some(r) = session.selected {
-        for (order, _, key) in ORDERS_LIST {
-            if keys.just_pressed(key) && preview(&session.state, r, order).is_ok() {
+    if let Some(r) = screen.selected {
+        for (order, key) in Order::SIMPLE.into_iter().zip(KEYS) {
+            if keys.just_pressed(key) && preview(session.state(), r, order).is_ok() {
                 session.order(r, order);
             }
         }
     }
+}
+
+/// An area of the screen over a point in the world, under which it hangs.
+fn world_label(id: impl std::hash::Hash + std::fmt::Debug, pos: egui::Pos2) -> egui::Area {
+    egui::Area::new(egui::Id::new(id))
+        .order(egui::Order::Background)
+        .pivot(Align2::CENTER_BOTTOM)
+        .fixed_pos(pos)
+        .constrain(false)
 }
 
 /// High enough to clear the place's buildings.
@@ -220,7 +212,8 @@ fn label_height(r: RegionId) -> f32 {
 /// Names over the places, strengths over the columns.
 fn labels(
     mut contexts: EguiContexts,
-    mut session: ResMut<Session>,
+    session: Res<Session>,
+    mut screen: ResMut<Screen>,
     cam: Single<(&Camera, &GlobalTransform), With<View>>,
     columns: Query<(&ColumnView, &GlobalTransform)>,
 ) {
@@ -230,23 +223,12 @@ fn labels(
         let q = camera.world_to_viewport(tf, p).ok()?;
         Some(egui::pos2(q.x, q.y))
     };
-    let planning = session.state.phase == Phase::Rebels && session.state.outcome.is_none();
-    let intents = if planning {
-        rome::forecast(&session.state)
-    } else {
-        vec![]
-    };
+    let s = session.state();
+    let intents = session.forecast();
     for (view, at) in &columns {
-        if let (Some(pos), Some(c)) = (
-            spot(at.translation() + Vec3::Y * 1.15),
-            session.state.column(view.id),
-        ) {
-            egui::Area::new(egui::Id::new(("column", view.id.0)))
-                .order(egui::Order::Background)
+        if let (Some(pos), Some(c)) = (spot(at.translation() + Vec3::Y * 1.15), s.column(view.id)) {
+            world_label(("column", view.id.0), pos)
                 .interactable(false)
-                .pivot(Align2::CENTER_BOTTOM)
-                .fixed_pos(pos)
-                .constrain(false)
                 .show(ctx, |ui| {
                     Frame::NONE
                         .fill(ROMAN)
@@ -285,14 +267,10 @@ fn labels(
         let Some(pos) = spot(region_pos(r) + Vec3::Y * label_height(r) * BUILD) else {
             continue;
         };
-        let reg = session.state.region(r).clone();
+        let reg = s.region(r);
         let (_, color) = holder_look(reg.holder());
-        let selected = session.selected == Some(r);
-        let area = egui::Area::new(egui::Id::new(("region", r.idx())))
-            .order(egui::Order::Background)
-            .pivot(Align2::CENTER_BOTTOM)
-            .fixed_pos(pos)
-            .constrain(false)
+        let selected = screen.selected == Some(r);
+        let area = world_label(("region", r.idx()), pos)
             .sense(egui::Sense::click())
             .show(ctx, |ui| {
                 Frame::NONE
@@ -307,13 +285,7 @@ fn labels(
                             ui.label(bold(r.name(), 18.0).color(color));
                             let mut bits = vec![];
                             if reg.fighters > 0 {
-                                let how = if reg.hidden() { "hidden" } else { "seen" };
-                                let doing = match reg.posture {
-                                    Posture::LieLow => "lying low",
-                                    Posture::Dig => "digging",
-                                    Posture::Forage => "foraging",
-                                    Posture::Recruit => "recruiting",
-                                };
+                                let (how, doing) = (seen(reg), reg.posture.doing());
                                 bits.push(format!("{} {how}, {doing}", reg.fighters));
                             }
                             if reg.garrison > 0 {
@@ -326,12 +298,18 @@ fn labels(
                     });
             });
         if area.response.clicked() {
-            session.selected = Some(r);
+            screen.selected = Some(r);
         }
     }
 }
 
-fn top_bar(mut contexts: EguiContexts, mut session: ResMut<Session>) {
+/// A name, and its value in bold, in the top bar.
+fn stat(ui: &mut Ui, name: &str, value: impl ToString, color: Color32) -> egui::Response {
+    ui.label(name);
+    ui.label(bold(value.to_string(), 19.0).color(color))
+}
+
+fn top_bar(mut contexts: EguiContexts, mut session: ResMut<Session>, mut screen: ResMut<Screen>) {
     let Ok(ctx) = contexts.ctx_mut() else { return };
     let mut help = false;
     let mut decide = false;
@@ -339,7 +317,7 @@ fn top_bar(mut contexts: EguiContexts, mut session: ResMut<Session>) {
         .anchor(Align2::LEFT_TOP, [14.0, 10.0])
         .show(ctx, |ui| {
             paper().inner_margin(egui::vec2(16.0, 7.0)).show(ui, |ui| {
-                let s = &session.state;
+                let s = session.state();
                 // The row's height up front, so that everything in it lines up.
                 ui.spacing_mut().interact_size.y = 30.0;
                 ui.horizontal(|ui| {
@@ -348,49 +326,47 @@ fn top_bar(mut contexts: EguiContexts, mut session: ResMut<Session>) {
                     ui.label(bold(format!("Month {} of {last}", s.month.min(last)), 19.0));
                     ui.separator();
                     if let Some(t) = s.train() {
-                        ui.label("Supply train");
-                        ui.label(
-                            bold(format!("{} at {}", t.strength, t.at.name()), 19.0).color(ROMAN),
-                        )
-                        .on_hover_text("Destroy it before it reaches Jerusalem");
+                        let at = format!("{} at {}", t.strength, t.at.name());
+                        stat(ui, "Supply train", at, ROMAN)
+                            .on_hover_text("Destroy it before it reaches Jerusalem");
                     } else {
-                        ui.label("Legitimacy");
-                        ui.label(bold(format!("{} / {TARGET}", s.legitimacy), 19.0).color(JUDEAN));
-                        ui.label(RichText::new(signed(s.legitimacy_income())).color(FADED))
+                        stat(
+                            ui,
+                            "Legitimacy",
+                            format!("{} / {TARGET}", s.legitimacy),
+                            JUDEAN,
+                        );
+                        let income = format!("{:+}", s.legitimacy_income());
+                        ui.label(RichText::new(income).color(FADED))
                             .on_hover_text("Each month, from the places where your banner flies");
                     }
                     ui.separator();
-                    ui.label("Grain");
-                    ui.label(bold(s.grain.to_string(), 19.0));
+                    stat(ui, "Grain", s.grain, INK);
                     let net = s.grain_income() - s.upkeep();
                     let color = if net < 0 { ROMAN } else { FADED };
-                    ui.label(RichText::new(signed(net)).color(color))
+                    ui.label(RichText::new(format!("{net:+}")).color(color))
                         .on_hover_text(format!(
                             "Harvest {}, eaten {}",
                             s.grain_income(),
                             s.upkeep()
                         ));
                     ui.separator();
-                    ui.label("Weapons");
-                    ui.label(bold(s.arms.to_string(), 19.0))
+                    stat(ui, "Weapons", s.arms, INK)
                         .on_hover_text("Taken from fallen Romans. Recruits need them.");
                     ui.separator();
                     if s.goal == Goal::War {
-                        ui.label("Silver");
-                        ui.label(bold(s.silver.to_string(), 19.0))
-                            .on_hover_text(format!(
-                                "Taken from fallen Romans, and overstruck as your own coins: \
-                         minting costs {MINT_COST}."
-                            ));
+                        stat(ui, "Silver", s.silver, INK).on_hover_text(format!(
+                            "Taken from fallen Romans, and overstruck as your own coins: \
+                             minting costs {MINT_COST}."
+                        ));
                         ui.separator();
                     }
-                    ui.label("Fighters");
-                    ui.label(bold(s.fighters().to_string(), 19.0));
+                    stat(ui, "Fighters", s.fighters(), INK);
                     ui.separator();
                     ui.label("Orders");
                     pips(ui, s.orders, ORDERS, JUDEAN);
                     ui.separator();
-                    if let Some(p) = s.dilemma.filter(|_| session.dilemma_aside) {
+                    if let Some(p) = s.dilemma.filter(|_| screen.dilemma_aside) {
                         let b = egui::Button::new(
                             RichText::new(format!("Decide: {}", p.title())).color(PAPER),
                         )
@@ -403,13 +379,13 @@ fn top_bar(mut contexts: EguiContexts, mut session: ResMut<Session>) {
             });
         });
     if help {
-        session.show_help = true;
+        screen.show_help = true;
     }
     if decide {
-        session.dilemma_aside = false;
+        screen.dilemma_aside = false;
     }
 
-    let romans = session.state.phase == Phase::Romans && session.state.outcome.is_none();
+    let romans = session.state().romans_moving();
     let mut end = false;
     egui::Area::new(egui::Id::new("end"))
         .anchor(Align2::RIGHT_BOTTOM, [-14.0, -14.0])
@@ -427,15 +403,21 @@ fn top_bar(mut contexts: EguiContexts, mut session: ResMut<Session>) {
             }
         });
     if end {
-        session.end_month();
+        end_month(&mut session, &mut screen);
     }
 }
 
-fn region_panel(mut contexts: EguiContexts, mut session: ResMut<Session>) {
-    let Some(r) = session.selected else { return };
+/// What the player chose in the panel.
+#[derive(Clone, Copy)]
+enum Pick {
+    Order(Order),
+    Posture(Posture),
+}
+
+fn region_panel(mut contexts: EguiContexts, mut session: ResMut<Session>, screen: Res<Screen>) {
+    let Some(r) = screen.selected else { return };
     let Ok(ctx) = contexts.ctx_mut() else { return };
-    let mut chosen = None;
-    let mut chosen_posture = None;
+    let mut pick = None;
     egui::Area::new(egui::Id::new("panel"))
         .anchor(Align2::RIGHT_TOP, [-14.0, 74.0])
         .show(ctx, |ui| {
@@ -447,219 +429,254 @@ fn region_panel(mut contexts: EguiContexts, mut session: ResMut<Session>) {
                     .show(ui, |ui| {
                         ui.set_width(320.0);
                         ui.spacing_mut().item_spacing.y = 3.0;
-                        let s = &session.state;
-                        let reg = s.region(r);
-                        let (status, color) = holder_look(reg.holder());
-                        ui.vertical_centered(|ui| {
-                            ui.label(bold(r.name(), 25.0));
-                            let text = format!("{status}. {}", r.blurb());
-                            ui.label(RichText::new(text).size(15.0).color(color));
-                        });
-                        ui.separator();
-                        egui::Grid::new("stats")
-                            .num_columns(2)
-                            .spacing([14.0, 3.0])
-                            .show(ui, |ui| {
-                                ui.label("Fighters");
-                                ui.label(bold(reg.fighters.to_string(), 17.0).color(JUDEAN));
-                                ui.end_row();
-                                ui.label("Garrison");
-                                ui.horizontal(|ui| {
-                                    ui.label(bold(reg.garrison.to_string(), 17.0).color(ROMAN));
-                                    if reg.cut && reg.garrison > 0 {
-                                        ui.label(
-                                            RichText::new(format!("cut off, starving -{STARVING}"))
-                                                .color(ROMAN),
-                                        )
-                                        .on_hover_text("An ambush cut its supply this month");
-                                    }
-                                });
-                                ui.end_row();
-                                ui.label("Exposure")
-                                    .on_hover_text("How clearly the Romans see you here");
-                                ui.horizontal(|ui| {
-                                    pips(ui, reg.exposure, MAX_EXPOSURE, ROMAN);
-                                    ui.label(
-                                        RichText::new(if reg.hidden() { "hidden" } else { "seen" })
-                                            .size(14.0),
-                                    );
-                                });
-                                ui.end_row();
-                                ui.label("Tunnels");
-                                pips(ui, reg.tunnels, MAX_TUNNELS, INK);
-                                ui.end_row();
-                                ui.label("Support");
-                                pips(ui, reg.support, MAX_SUPPORT, JUDEAN);
-                                ui.end_row();
-                                ui.label("Noise").on_hover_text(
-                                    "What the Romans hear of here, even from hiding. \
-                                     Draws columns; fades by 1 a month.",
-                                );
-                                pips(ui, reg.noise, MAX_NOISE, ROMAN);
-                                ui.end_row();
-                                if reg.down > 0 {
-                                    ui.label("Air").on_hover_text(
-                                        "The longer the bands stay down in the tunnels, the \
-                                         staler the air, and the easier they are to find.",
-                                    );
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "stale, {} months: +{}% to be found",
-                                            reg.down,
-                                            s.stale(r)
-                                        ))
-                                        .color(ROMAN),
-                                    );
-                                    ui.end_row();
-                                }
-                            });
-                        if reg.fighters > 0 {
-                            let finds = s.search_finds(r);
-                            let text = format!(
-                                "A Roman search this month {} find you",
-                                if finds { "would" } else { "would not" },
-                            );
-                            let color = if finds { ROMAN } else { FADED };
-                            ui.vertical_centered(|ui| {
-                                ui.label(RichText::new(text).size(14.0).color(color))
-                                    .on_hover_text(format!(
-                                        "Rome's dice for this month are known. The odds were {}%.",
-                                        s.search_chance(r)
-                                    ))
-                            });
+                        let s = session.state();
+                        stats(ui, s, r);
+                        if s.region(r).fighters > 0 {
+                            search(ui, s, r);
+                            pick = pick.or(postures(ui, s, r).map(Pick::Posture));
                         }
-                        if reg.fighters > 0 {
-                            ui.separator();
-                            ui.vertical_centered(|ui| {
-                                ui.label(bold("Each month", 16.0)).on_hover_text(
-                                    "What the bands here do month after month, as the month \
-                                     passes to the Romans. Costs no order, but in a month \
-                                     you give an order here, it rests.",
-                                );
-                            });
-                            ui.columns(4, |cols| {
-                                for (col, p) in cols.iter_mut().zip(Posture::ALL) {
-                                    col.vertical_centered_justified(|ui| {
-                                        let on = reg.posture == p;
-                                        let mut b = egui::Button::new(if on {
-                                            RichText::new(p.name()).color(PAPER)
-                                        } else {
-                                            RichText::new(p.name())
-                                        });
-                                        if on {
-                                            b = b.fill(JUDEAN);
-                                        }
-                                        if ui.add(b).clicked() && !on {
-                                            chosen_posture = Some(p);
-                                        }
-                                    });
-                                }
-                            });
-                            let mut text = posture_effect(s, r, reg.posture);
-                            if reg.acted {
-                                text =
-                                    format!("Resting this month: an order was given here. {text}");
-                            }
-                            ui.vertical_centered(|ui| {
-                                ui.label(RichText::new(text).size(14.0));
-                            });
-                        }
-                        ui.separator();
-                        ui.vertical_centered(|ui| {
-                            ui.label(bold(format!("Orders, {ORDERS} a month"), 16.0));
-                            for (n, (order, name, _)) in ORDERS_LIST.into_iter().enumerate() {
-                                let title = format!("{}   {name}", n + 1);
-                                match preview(s, r, order) {
-                                    Ok(text) => {
-                                        let size = egui::vec2(ui.available_width(), 28.0);
-                                        if ui.add_sized(size, egui::Button::new(title)).clicked() {
-                                            chosen = Some(order);
-                                        }
-                                        ui.label(RichText::new(text).size(14.0));
-                                    }
-                                    Err(e) => {
-                                        let text =
-                                            format!("{title}: {}", lower_first(&e.to_string()));
-                                        ui.label(RichText::new(text).size(15.0).color(EDGE));
-                                    }
-                                }
-                            }
-                        });
-                        let can_trap = r
-                            .neighbors()
-                            .any(|road| preview(s, r, Order::Trap { road }).is_ok());
-                        if can_trap {
-                            ui.separator();
-                            ui.vertical_centered(|ui| {
-                                ui.label(bold("Lie in wait on the road to", 16.0))
-                                    .on_hover_text(
-                                        "Quiet until it springs: the first column to walk the \
-                                     road during the Roman phase is struck, as from hiding \
-                                     and surer still. If none comes, the order is spent.",
-                                    );
-                            });
-                            for road in r.neighbors() {
-                                let coming = foretold_on(s, r, road);
-                                ui.horizontal(|ui| {
-                                    let b = egui::Button::new(road.name());
-                                    if ui.add_sized([120.0, 28.0], b).clicked() {
-                                        chosen = Some(Order::Trap { road });
-                                    }
-                                    let text = match coming {
-                                        Some(n) => {
-                                            let (kill, lose) = s.trap_odds(r, n).sure();
-                                            RichText::new(format!(
-                                                "a column of {n} comes: kill {kill}, lose {lose}"
-                                            ))
-                                            .color(ROMAN)
-                                        }
-                                        None => RichText::new("no column foretold").color(FADED),
-                                    };
-                                    ui.label(text.size(14.0));
-                                });
-                            }
-                        }
-                        let can_march = r
-                            .paths()
-                            .any(|to| preview(s, r, Order::March { to, count: 1 }).is_ok());
-                        if can_march {
-                            ui.separator();
-                            ui.vertical_centered(|ui| ui.label(bold("March to", 16.0)));
-                            ui.spacing_mut().interact_size.y = 28.0;
-                            for to in r.paths() {
-                                ui.horizontal(|ui| {
-                                    ui.add_sized(
-                                        [120.0, 28.0],
-                                        egui::Label::new(to.name()).halign(egui::Align::Center),
-                                    );
-                                    let gap = ui.spacing().item_spacing.x;
-                                    let wide = (ui.available_width() - gap) / 2.0;
-                                    let half = (reg.fighters + 1) / 2;
-                                    for (count, what) in [(half, "half"), (reg.fighters, "all")] {
-                                        let b = egui::Button::new(format!("{what} ({count})"));
-                                        if ui.add_sized([wide, 28.0], b).clicked() {
-                                            chosen = Some(Order::March { to, count });
-                                        }
-                                    }
-                                });
-                            }
-                        }
+                        pick = pick.or(orders(ui, s, r).map(Pick::Order));
+                        pick = pick.or(traps(ui, s, r, session.forecast()).map(Pick::Order));
+                        pick = pick.or(marches(ui, s, r).map(Pick::Order));
                     })
             });
         });
-    if let Some(order) = chosen {
-        session.order(r, order);
+    match pick {
+        Some(Pick::Order(order)) => session.order(r, order),
+        Some(Pick::Posture(p)) => session.posture(r, p),
+        None => {}
     }
-    if let Some(p) = chosen_posture {
-        session.posture(r, p);
+}
+
+/// A name, and filled and empty pips, in a grid.
+fn pip_row(ui: &mut Ui, name: &str, n: i32, max: i32, color: Color32) -> egui::Response {
+    let label = ui.label(name);
+    pips(ui, n, max, color);
+    ui.end_row();
+    label
+}
+
+/// Who holds the place, and how things stand there.
+fn stats(ui: &mut Ui, s: &GameState, r: RegionId) {
+    let reg = s.region(r);
+    let (status, color) = holder_look(reg.holder());
+    ui.vertical_centered(|ui| {
+        ui.label(bold(r.name(), 25.0));
+        let text = format!("{status}. {}", r.blurb());
+        ui.label(RichText::new(text).size(15.0).color(color));
+    });
+    ui.separator();
+    egui::Grid::new("stats")
+        .num_columns(2)
+        .spacing([14.0, 3.0])
+        .show(ui, |ui| {
+            ui.label("Fighters");
+            ui.label(bold(reg.fighters.to_string(), 17.0).color(JUDEAN));
+            ui.end_row();
+            ui.label("Garrison");
+            ui.horizontal(|ui| {
+                ui.label(bold(reg.garrison.to_string(), 17.0).color(ROMAN));
+                if reg.cut && reg.garrison > 0 {
+                    ui.label(RichText::new(format!("cut off, starving -{STARVING}")).color(ROMAN))
+                        .on_hover_text("An ambush cut its supply this month");
+                }
+            });
+            ui.end_row();
+            ui.label("Exposure")
+                .on_hover_text("How clearly the Romans see you here");
+            ui.horizontal(|ui| {
+                pips(ui, reg.exposure, MAX_EXPOSURE, ROMAN);
+                ui.label(RichText::new(seen(reg)).size(14.0));
+            });
+            ui.end_row();
+            pip_row(ui, "Tunnels", reg.tunnels, MAX_TUNNELS, INK);
+            pip_row(ui, "Support", reg.support, MAX_SUPPORT, JUDEAN);
+            pip_row(ui, "Noise", reg.noise, MAX_NOISE, ROMAN).on_hover_text(
+                "What the Romans hear of here, even from hiding. \
+                 Draws columns; fades by 1 a month.",
+            );
+            if reg.down > 0 {
+                ui.label("Air").on_hover_text(
+                    "The longer the bands stay down in the tunnels, the \
+                     staler the air, and the easier they are to find.",
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "stale, {} months: +{}% to be found",
+                        reg.down,
+                        reg.stale()
+                    ))
+                    .color(ROMAN),
+                );
+                ui.end_row();
+            }
+        });
+}
+
+/// Whether Rome's search this month would find the bands.
+fn search(ui: &mut Ui, s: &GameState, r: RegionId) {
+    let finds = s.search_finds(r);
+    let text = format!(
+        "A Roman search this month {} find you",
+        if finds { "would" } else { "would not" },
+    );
+    let color = if finds { ROMAN } else { FADED };
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(text).size(14.0).color(color))
+            .on_hover_text(format!(
+                "Rome's dice for this month are known. The odds were {}%.",
+                s.search_chance(r)
+            ))
+    });
+}
+
+/// What the bands do each month.
+fn postures(ui: &mut Ui, s: &GameState, r: RegionId) -> Option<Posture> {
+    let reg = s.region(r);
+    let mut chosen = None;
+    ui.separator();
+    ui.vertical_centered(|ui| {
+        ui.label(bold("Each month", 16.0)).on_hover_text(
+            "What the bands here do month after month, as the month \
+             passes to the Romans. Costs no order, but in a month \
+             you give an order here, it rests.",
+        );
+    });
+    ui.columns(4, |cols| {
+        for (col, p) in cols.iter_mut().zip(Posture::ALL) {
+            col.vertical_centered_justified(|ui| {
+                let on = reg.posture == p;
+                let b = if on {
+                    egui::Button::new(RichText::new(p.name()).color(PAPER)).fill(JUDEAN)
+                } else {
+                    egui::Button::new(p.name())
+                };
+                if ui.add(b).clicked() && !on {
+                    chosen = Some(p);
+                }
+            });
+        }
+    });
+    let mut text = posture_preview(s, r, reg.posture);
+    if reg.acted {
+        text = format!("Resting this month: an order was given here. {text}");
     }
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(text).size(14.0));
+    });
+    chosen
+}
+
+/// The orders that need nothing more than the place.
+fn orders(ui: &mut Ui, s: &GameState, r: RegionId) -> Option<Order> {
+    let mut chosen = None;
+    ui.separator();
+    ui.vertical_centered(|ui| {
+        ui.label(bold(format!("Orders, {ORDERS} a month"), 16.0));
+        for (n, order) in Order::SIMPLE.into_iter().enumerate() {
+            let title = format!("{}   {}", n + 1, order.name());
+            match preview(s, r, order) {
+                Ok(text) => {
+                    let size = egui::vec2(ui.available_width(), 28.0);
+                    if ui.add_sized(size, egui::Button::new(title)).clicked() {
+                        chosen = Some(order);
+                    }
+                    ui.label(RichText::new(text).size(14.0));
+                }
+                Err(e) => {
+                    let text = format!("{title}: {}", lower_first(&e.to_string()));
+                    ui.label(RichText::new(text).size(15.0).color(EDGE));
+                }
+            }
+        }
+    });
+    chosen
+}
+
+/// Lying in wait on each road, and what is foretold to walk it.
+fn traps(
+    ui: &mut Ui,
+    s: &GameState,
+    r: RegionId,
+    intents: &[betar_rules::Intent],
+) -> Option<Order> {
+    if !r
+        .neighbors()
+        .any(|road| preview(s, r, Order::Trap { road }).is_ok())
+    {
+        return None;
+    }
+    let mut chosen = None;
+    ui.separator();
+    ui.vertical_centered(|ui| {
+        ui.label(bold("Lie in wait on the road to", 16.0))
+            .on_hover_text(
+                "Quiet until it springs: the first column to walk the \
+             road during the Roman phase is struck, as from hiding. \
+             If none comes, the order is spent.",
+            );
+    });
+    for road in r.neighbors() {
+        ui.horizontal(|ui| {
+            let b = egui::Button::new(road.name());
+            if ui.add_sized([120.0, 28.0], b).clicked() {
+                chosen = Some(Order::Trap { road });
+            }
+            let text = match rome::foretold_on(s, intents, r, road) {
+                Some(c) => {
+                    let (kill, lose) = s.trap_odds(r, c.strength).sure();
+                    RichText::new(format!(
+                        "a column of {} comes: kill {kill}, lose {lose}",
+                        c.strength
+                    ))
+                    .color(ROMAN)
+                }
+                None => RichText::new("no column foretold").color(FADED),
+            };
+            ui.label(text.size(14.0));
+        });
+    }
+    chosen
+}
+
+/// Marching half or all of the bands down each path.
+fn marches(ui: &mut Ui, s: &GameState, r: RegionId) -> Option<Order> {
+    if !r
+        .paths()
+        .any(|to| preview(s, r, Order::March { to, count: 1 }).is_ok())
+    {
+        return None;
+    }
+    let fighters = s.region(r).fighters;
+    let mut chosen = None;
+    ui.separator();
+    ui.vertical_centered(|ui| ui.label(bold("March to", 16.0)));
+    ui.spacing_mut().interact_size.y = 28.0;
+    for to in r.paths() {
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [120.0, 28.0],
+                egui::Label::new(to.name()).halign(egui::Align::Center),
+            );
+            let gap = ui.spacing().item_spacing.x;
+            let wide = (ui.available_width() - gap) / 2.0;
+            let half = (fighters + 1) / 2;
+            for (count, what) in [(half, "half"), (fighters, "all")] {
+                let b = egui::Button::new(format!("{what} ({count})"));
+                if ui.add_sized([wide, 28.0], b).clicked() {
+                    chosen = Some(Order::March { to, count });
+                }
+            }
+        });
+    }
+    chosen
 }
 
 /// This month's orders so far, in the order given.
 fn strip(mut contexts: EguiContexts, session: Res<Session>) {
     let Ok(ctx) = contexts.ctx_mut() else { return };
     let orders: Vec<_> = session.this_month().collect();
-    if orders.is_empty() || session.state.outcome.is_some() {
+    if orders.is_empty() || session.state().outcome.is_some() {
         return;
     }
     egui::Area::new(egui::Id::new("strip"))
@@ -668,16 +685,9 @@ fn strip(mut contexts: EguiContexts, session: Res<Session>) {
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 for (at, order) in orders {
-                    let name = match order {
-                        Order::March { to, count } => format!("{count} march to {}", to.name()),
-                        Order::Trap { road } => format!("lie in wait toward {}", road.name()),
-                        o => ORDERS_LIST
-                            .iter()
-                            .find(|(x, _, _)| *x == o)
-                            .map_or(String::new(), |(_, n, _)| n.to_string()),
-                    };
+                    let text = format!("{}: {}", at.name(), order.name());
                     paper().inner_margin(egui::vec2(9.0, 3.0)).show(ui, |ui| {
-                        ui.label(RichText::new(format!("{}: {name}", at.name())).size(14.0));
+                        ui.label(RichText::new(text).size(14.0));
                     });
                 }
             });
@@ -693,31 +703,8 @@ fn chronicle(mut contexts: EguiContexts, session: Res<Session>) {
                 ui.set_width(380.0);
                 ui.horizontal(|ui| {
                     ui.label(bold("Chronicle", 18.0));
-                    let m = session.state.month;
-                    let war = session.state.goal == Goal::War;
-                    if war && (SEVERUS.saturating_sub(4)..SEVERUS).contains(&m) {
-                        let d = SEVERUS - 1 - m;
-                        ui.label(
-                            RichText::new(match d {
-                                0 => "Severus takes command next month".to_string(),
-                                d => format!("Severus takes command in {} months", d + 1),
-                            })
-                            .size(14.0)
-                            .color(ROMAN),
-                        );
-                    } else if let Some(next) =
-                        (m..=m + 3).find(|&k| war && reinforcements(k).is_some())
-                    {
-                        let n = reinforcements(next).unwrap_or(0);
-                        ui.label(
-                            RichText::new(match next - m {
-                                0 => format!("{n} Roman bands land this month"),
-                                1 => format!("{n} Roman bands land next month"),
-                                d => format!("{n} Roman bands land in {d} months"),
-                            })
-                            .size(14.0)
-                            .color(ROMAN),
-                        );
+                    if let Some(news) = news(session.state()) {
+                        ui.label(RichText::new(news).size(14.0).color(ROMAN));
                     }
                 });
                 egui::ScrollArea::vertical()
@@ -726,7 +713,7 @@ fn chronicle(mut contexts: EguiContexts, session: Res<Session>) {
                     .show(ui, |ui| {
                         ui.set_width(380.0);
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        for (month, line) in &session.state.log {
+                        for (month, line) in &session.state().log {
                             ui.label(RichText::new(format!("{month}.  {line}")).size(15.0));
                         }
                     });
@@ -734,7 +721,12 @@ fn chronicle(mut contexts: EguiContexts, session: Res<Session>) {
         });
 }
 
-fn dialogs(mut contexts: EguiContexts, mut session: ResMut<Session>) {
+fn dialogs(
+    mut contexts: EguiContexts,
+    mut session: ResMut<Session>,
+    mut screen: ResMut<Screen>,
+    mut new_game: MessageWriter<NewGame>,
+) {
     let Ok(ctx) = contexts.ctx_mut() else { return };
     let dialog = |ctx: &egui::Context, add: &mut dyn FnMut(&mut Ui)| {
         egui::Area::new(egui::Id::new("dialog"))
@@ -748,7 +740,7 @@ fn dialogs(mut contexts: EguiContexts, mut session: ResMut<Session>) {
                 })
             });
     };
-    if let Some(outcome) = session.state.outcome {
+    if let Some(outcome) = session.state().outcome {
         let (title, text) = match outcome {
             Outcome::Established => (
                 "Year One of the Redemption of Israel",
@@ -784,7 +776,7 @@ fn dialogs(mut contexts: EguiContexts, mut session: ResMut<Session>) {
         };
         let mut again = false;
         dialog(ctx, &mut |ui| {
-            let s = &session.state;
+            let s = session.state();
             ui.label(bold(title, 30.0));
             ui.label(text);
             let score = match s.goal {
@@ -798,10 +790,11 @@ fn dialogs(mut contexts: EguiContexts, mut session: ResMut<Session>) {
             again = ui.button(bold("Rise again", 20.0)).clicked();
         });
         if again {
-            *session = session.again();
-            session.show_help = false;
+            let next = session.again();
+            session::start(&mut session, &mut screen, &mut new_game, next);
+            screen.show_help = false;
         }
-    } else if session.show_help && session.state.goal != Goal::War {
+    } else if screen.show_help && session.state().goal != Goal::War {
         let mut close = false;
         dialog(ctx, &mut |ui| {
             ui.label(bold("The Ascent of Beth Horon", 30.0));
@@ -827,9 +820,9 @@ fn dialogs(mut contexts: EguiContexts, mut session: ResMut<Session>) {
             close = ui.button(bold("Begin", 20.0)).clicked();
         });
         if close || ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
-            session.show_help = false;
+            screen.show_help = false;
         }
-    } else if session.show_help {
+    } else if screen.show_help {
         let (mut close, mut puzzle) = (false, false);
         dialog(ctx, &mut |ui| {
             ui.label(bold("Judea, 132 CE", 30.0));
@@ -883,18 +876,23 @@ fn dialogs(mut contexts: EguiContexts, mut session: ResMut<Session>) {
             });
         });
         if puzzle {
-            *session = Session::beth_horon();
+            session::start(
+                &mut session,
+                &mut screen,
+                &mut new_game,
+                Session::beth_horon(),
+            );
         } else if close || ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
-            session.show_help = false;
+            screen.show_help = false;
         }
     } else if let Some(p) = session
-        .state
+        .state()
         .dilemma
-        .filter(|_| !session.dilemma_aside && session.state.phase == Phase::Rebels)
+        .filter(|_| !screen.dilemma_aside && session.state().planning())
     {
         let (mut picked, mut aside) = (None, false);
         dialog(ctx, &mut |ui| {
-            let s = &session.state;
+            let s = session.state();
             ui.label(RichText::new(format!("Month {}", s.month)).color(FADED));
             ui.label(bold(p.title(), 30.0));
             ui.label(p.text());
@@ -920,8 +918,9 @@ fn dialogs(mut contexts: EguiContexts, mut session: ResMut<Session>) {
         });
         if let Some(k) = picked {
             session.answer(k);
+            screen.dilemma_aside = false;
         } else if aside {
-            session.dilemma_aside = true;
+            screen.dilemma_aside = true;
         }
     }
 }

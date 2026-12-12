@@ -1,31 +1,31 @@
 //! Fighters, legionaries, banners and the dust of battle.
 
-use crate::air::{Clean, Dust};
+use crate::air::Palette;
 use crate::lowpoly::{Lp, Rgb, hash};
-use crate::session::{Marching, Session};
+use crate::session::{Marching, NewGame, Session};
 use crate::terrain::{BUILD, ground, region_pos, way};
 use betar_rules::{ColumnId, Holder, Kind, RegionId};
 use bevy::light::NotShadowCaster;
-use bevy::prelude::*;
+use bevy::{math::vec3 as v, prelude::*};
 use std::collections::VecDeque;
 
 pub struct UnitsPlugin;
 
 impl Plugin for UnitsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreStartup, load).add_systems(
-            Update,
-            (
-                sync_regions,
-                sync_columns,
-                march,
-                stand,
-                flutter,
-                dust,
-                float_dust,
-            )
-                .chain(),
-        );
+        app.add_systems(PreStartup, load)
+            .add_systems(Startup, spawn_places)
+            .add_systems(
+                Update,
+                (
+                    (sync_regions, sync_columns, dust).run_if(resource_changed::<Session>),
+                    march,
+                    stand,
+                    flutter,
+                    float_dust,
+                )
+                    .chain(),
+            );
     }
 }
 
@@ -48,10 +48,6 @@ const GOLD: Rgb = [0.76, 0.60, 0.30];
 const BLUE: Rgb = [0.20, 0.28, 0.50];
 const WHITE: Rgb = [0.82, 0.79, 0.71];
 const SHAFT: Rgb = [0.40, 0.28, 0.17];
-
-fn v(x: f32, y: f32, z: f32) -> Vec3 {
-    Vec3::new(x, y, z)
-}
 
 /// Figures are drawn larger than life next to the buildings.
 const SCALE: f32 = 1.05;
@@ -224,47 +220,54 @@ fn on_ground(r: RegionId, offset: Vec2) -> Vec3 {
     ground(p.x, p.y)
 }
 
+/// What a region looked like when its figures were last built.
+type Look = (i32, bool, i32, bool);
+
+/// A place, whose children are the figures there: fighters, garrison, flag.
 #[derive(Component)]
-struct OfRegion(RegionId);
+struct Place {
+    at: RegionId,
+    look: Option<Look>,
+}
 
 #[derive(Component)]
 struct Flag;
 
-/// What a region looked like when its figures were last built.
-type Look = (i32, bool, i32, bool);
+fn spawn_places(mut commands: Commands) {
+    for at in RegionId::ALL {
+        commands.spawn((
+            Place { at, look: None },
+            Transform::default(),
+            Visibility::default(),
+        ));
+    }
+}
 
 fn sync_regions(
     session: Res<Session>,
     mut commands: Commands,
     figures: Res<Figures>,
-    paint: Res<Clean>,
-    old: Query<(Entity, &OfRegion)>,
-    mut looks: Local<[Option<Look>; RegionId::COUNT]>,
+    palette: Res<Palette>,
+    mut places: Query<(Entity, &mut Place)>,
 ) {
-    if !session.is_changed() {
-        return;
-    }
-    for r in RegionId::ALL {
-        let reg = session.state.region(r);
+    for (e, mut seen) in &mut places {
+        let r = seen.at;
+        let reg = session.state().region(r);
         let look = (reg.fighters, reg.hidden(), reg.garrison, reg.free);
-        if looks[r.idx()] == Some(look) {
+        if seen.look == Some(look) {
             continue;
         }
-        looks[r.idx()] = Some(look);
-        for (e, of) in &old {
-            if of.0 == r {
-                commands.entity(e).despawn();
-            }
-        }
+        seen.look = Some(look);
+        commands.entity(e).despawn_children();
         let mut place = |mesh: &Handle<Mesh>, p: Vec3, yaw: f32, scale: f32| {
             commands
                 .spawn((
                     Mesh3d(mesh.clone()),
-                    MeshMaterial3d(paint.0.clone()),
+                    MeshMaterial3d(palette.clean.clone()),
                     Transform::from_translation(p)
                         .with_rotation(Quat::from_rotation_y(yaw))
                         .with_scale(Vec3::splat(scale)),
-                    OfRegion(r),
+                    ChildOf(e),
                 ))
                 .id()
         };
@@ -325,6 +328,8 @@ pub struct ColumnView {
 /// How fast a column walks, and turns.
 const MARCH: f32 = 2.4;
 const TURN: f32 = 2.6;
+/// How far figures stand above the ground, so it does not show through.
+const LIFT: f32 = 0.02;
 
 /// The road from one place to another, without its ends inside either place,
 /// where the column has its own spot to walk to.
@@ -341,25 +346,26 @@ fn route(from: RegionId, to: RegionId) -> Vec<Vec2> {
 
 fn sync_columns(
     session: Res<Session>,
+    mut new_game: MessageReader<NewGame>,
     mut commands: Commands,
     figures: Res<Figures>,
-    paint: Res<Clean>,
+    palette: Res<Palette>,
     mut views: Query<(Entity, &mut ColumnView)>,
 ) {
-    if !session.is_changed() {
-        return;
-    }
-    let columns = &session.state.columns;
+    // The columns of a new game start over where they stand, even those with
+    // the same ids as before.
+    let fresh = new_game.read().count() > 0;
+    let columns = &session.state().columns;
     for (e, view) in &views {
-        // A lost column, or a changed one, whose figures are rebuilt below.
-        if columns.iter().all(|c| c.id != view.id) {
+        if fresh || columns.iter().all(|c| c.id != view.id) {
             commands.entity(e).despawn();
         }
     }
     for (i, c) in columns.iter().enumerate() {
         let before = columns[..i].iter().filter(|o| o.at == c.at).count() as f32;
         let goal = spot(c.at, column_spot(c.at) + Vec2::new(0.75, -0.95) * before);
-        let e = match views.iter_mut().find(|(_, w)| w.id == c.id) {
+        let found = views.iter_mut().find(|(_, w)| !fresh && w.id == c.id);
+        let e = match found {
             Some((e, mut w)) => {
                 if w.at != c.at {
                     // Take the road there, from wherever it has got to.
@@ -388,7 +394,7 @@ fn sync_columns(
                         route: VecDeque::new(),
                         walking: false,
                     },
-                    Transform::from_translation(ground(goal.x, goal.y))
+                    Transform::from_translation(ground(goal.x, goal.y) + Vec3::Y * LIFT)
                         .with_scale(Vec3::splat(SCALE)),
                     Visibility::default(),
                 ))
@@ -398,7 +404,7 @@ fn sync_columns(
             let mut add = |mesh: &Handle<Mesh>, x: f32, z: f32| {
                 p.spawn((
                     Mesh3d(mesh.clone()),
-                    MeshMaterial3d(paint.0.clone()),
+                    MeshMaterial3d(palette.clean.clone()),
                     Transform::from_xyz(x, 0.0, z),
                 ));
             };
@@ -433,6 +439,10 @@ fn march(
     let dt = time.delta_secs();
     let mut any = false;
     for (mut view, mut tf) in &mut views {
+        // Standing where it halted last frame too.
+        if view.route.is_empty() && !view.walking {
+            continue;
+        }
         let mut here = tf.translation.xz();
         let mut left = MARCH * dt;
         let mut heading = None;
@@ -452,7 +462,7 @@ fn march(
         }
         view.walking = heading.is_some();
         any |= !view.route.is_empty();
-        tf.translation = ground(here.x, here.y) + Vec3::Y * 0.02;
+        tf.translation = ground(here.x, here.y) + Vec3::Y * LIFT;
         if let Some(dir) = heading {
             let face = Quat::from_rotation_y(dir.x.atan2(dir.y));
             tf.rotation = tf.rotation.rotate_towards(face, TURN * dt);
@@ -461,11 +471,14 @@ fn march(
     marching.set_if_neq(Marching(any));
 }
 
+/// A column that walked, or whose men were raised anew.
+type Moved = Or<(Changed<Transform>, Changed<Children>)>;
+
 /// Each man of a column stands on the ground under him, not on the column's,
 /// and on the march steps along a little out of time with the next.
 fn stand(
     time: Res<Time>,
-    views: Query<(&ColumnView, &Transform, &Children)>,
+    views: Query<(&ColumnView, &Transform, &Children), Moved>,
     mut men: Query<&mut Transform, Without<ColumnView>>,
 ) {
     let t = time.elapsed_secs_wrapped();
@@ -485,7 +498,7 @@ fn stand(
                 0.0
             };
             man.translation.y =
-                (ground(at.x, at.z).y + 0.02 + step - tf.translation.y) / tf.scale.y;
+                (ground(at.x, at.z).y + LIFT + step - tf.translation.y) / tf.scale.y;
         }
     }
 }
@@ -506,22 +519,23 @@ struct Puff {
 /// Raise dust wherever fighting just broke out.
 fn dust(
     session: Res<Session>,
+    mut new_game: MessageReader<NewGame>,
     mut commands: Commands,
     figures: Res<Figures>,
-    dust: Res<Dust>,
+    palette: Res<Palette>,
     mut seen: Local<usize>,
 ) {
-    let clashes = &session.state.clashes;
-    if clashes.len() < *seen {
-        *seen = 0; // a new game
+    if new_game.read().count() > 0 {
+        *seen = 0;
     }
+    let clashes = &session.state().clashes;
     for (n, &r) in clashes.iter().enumerate().skip(*seen) {
         let base = on_ground(r, Vec2::new(0.3, 3.0));
         for i in 0..26u32 {
             let h = |k: u32| hash(n as u32 * 997 + i * 13 + k) - 0.5;
             commands.spawn((
                 Mesh3d(figures.puff.clone()),
-                MeshMaterial3d(dust.0.clone()),
+                MeshMaterial3d(palette.dust.clone()),
                 NotShadowCaster,
                 Transform::from_translation(base + v(h(0) * 3.2, 0.1, h(1) * 1.5)),
                 Puff {
@@ -546,10 +560,11 @@ fn float_dust(
             commands.entity(e).despawn();
             continue;
         }
+        // Waiting its turn until its age is past 0.
         let t = (puff.age / LIFE).max(0.0);
         if t > 0.0 {
             tf.translation += puff.drift * 0.55 * time.delta_secs();
         }
-        tf.scale = Vec3::splat((t * std::f32::consts::PI).sin().max(0.0) * 1.3);
+        tf.scale = Vec3::splat((t * std::f32::consts::PI).sin() * 1.3);
     }
 }

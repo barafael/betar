@@ -17,12 +17,17 @@ import bevy_pbr::render::{mesh_functions, view_transformations::position_world_t
 @if(PREPASS_PIPELINE)
 @group(0) @binding(1) var<uniform> globals: Globals;
 
+// How many clouds, waves and regions there are, as in air.rs.
+const CLOUDS: u32 = 6u;
+const WAVES: u32 = 5u;
+const REGIONS: u32 = 7u;
+
 // As in air.rs.
 struct Air {
     // Where each cloud starts (xyz) and how big it is (w).
-    clouds: array<vec4<f32>, 6>,
+    clouds: array<vec4<f32>, CLOUDS>,
     // Waves: how high (x), how tight along x and z (yz), how fast (w).
-    waves: array<vec4<f32>, 5>,
+    waves: array<vec4<f32>, WAVES>,
     // The center (xy) and radius (z) of the world.
     world: vec4<f32>,
     // Toward the sun.
@@ -30,15 +35,16 @@ struct Air {
     // Of clouds: how fast (x), how far (y) and from where (z).
     drift: vec4<f32>,
     // Burned land, by region: the center (xy), how far (z), how deep (w).
-    scars: array<vec4<f32>, 7>,
+    scars: array<vec4<f32>, REGIONS>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> air: Air;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var old_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var old_map_sampler: sampler;
 
-// Each kind of material compiles its own variant of this, under one of the names
-// in air.rs: PAINT, WATER, CLOUD, MIST, STORM, OLD_MAP, SMOKE or DUST.
+// Each kind of material compiles its own variant of this, under the names in
+// air.rs: PAINT (and CLEAN), WATER (and RIVER), CLOUD, MIST, STORM, OLD_MAP,
+// SMOKE or DUST.
 
 // How far the wind pushes a point; `w` is how freely it moves.
 fn sway(p: vec3<f32>, w: f32) -> vec3<f32> {
@@ -53,7 +59,7 @@ fn sway(p: vec3<f32>, w: f32) -> vec3<f32> {
 // How the water heaves (y), and its slope along x and z.
 fn swell(p: vec3<f32>) -> vec3<f32> {
     var sum = vec3(0.0);
-    for (var i = 0u; i < 5u; i++) {
+    for (var i = 0u; i < WAVES; i++) {
         let w = air.waves[i];
         let a = dot(w.yz, p.xz) + w.w * globals.time;
         sum += w.x * vec3(w.y * cos(a), sin(a), w.z * cos(a));
@@ -158,14 +164,28 @@ fn southward(p: vec2<f32>) -> vec2<f32> {
     return vec2(p.x, p.y - shift);
 }
 
-// How far the country has turned into the old map: 0 not at all, 1 wholly.
-fn edge(p: vec2<f32>) -> f32 {
-    // The sea takes its time.
-    let reach = mix(24.0, 36.0, at_sea(p));
-    if calm_inside(p) > reach + 14.0 {
-        return 0.0;
+// How far the edge of the world reaches in: the sea takes its time.
+fn reach(p: vec2<f32>) -> f32 {
+    return mix(24.0, 36.0, at_sea(p));
+}
+
+// How far inside the billowing edge a point lies; well within the world, only
+// that it is far.
+fn depth(p: vec2<f32>) -> f32 {
+    if calm_inside(p) > reach(p) + 14.0 {
+        return 1e6;
     }
-    return 1.0 - smoothstep(0.0, reach, inside(p));
+    return inside(p);
+}
+
+// How far the country has turned into the old map, at this depth: 0 not at
+// all, 1 wholly.
+fn edge_at(p: vec2<f32>, depth: f32) -> f32 {
+    return 1.0 - smoothstep(0.0, reach(p), depth);
+}
+
+fn edge(p: vec2<f32>) -> f32 {
+    return edge_at(p, depth(p));
 }
 
 // The color of the haze where there is this much dust: a sandstorm on land, fog
@@ -179,9 +199,19 @@ fn haze(p: vec2<f32>, dust: f32) -> vec3<f32> {
 
 // How hard the war has gone over the land here, 0..1, ragged at the edge.
 fn burned(p: vec2<f32>) -> f32 {
+    // The ragged edge pulls a scar in or out by at most 0.45 of its reach: if
+    // no scar comes that close, nothing here burned, and the noise is spared.
+    var near = false;
+    for (var i = 0u; i < REGIONS; i++) {
+        let s = air.scars[i];
+        near = near || (s.w > 0.0 && distance(p, s.xy) < 1.46 * s.z);
+    }
+    if !near {
+        return 0.0;
+    }
     var b = 0.0;
     let ragged = fbm(p * 0.5 + 31.0, 3) - 0.5;
-    for (var i = 0u; i < 7u; i++) {
+    for (var i = 0u; i < REGIONS; i++) {
         let s = air.scars[i];
         if s.w <= 0.0 {
             continue;
@@ -202,7 +232,7 @@ fn cloud_at(i: u32) -> vec4<f32> {
 fn cloud_shadow(p: vec3<f32>) -> f32 {
     var s = 0.0;
     let ragged = 0.5 * (noise(p.xz * 0.35) - 0.5);
-    for (var i = 0u; i < 6u; i++) {
+    for (var i = 0u; i < CLOUDS; i++) {
         let c = cloud_at(i);
         let drop = (c.y - p.y) / air.sun.y;
         let d = (p.xz - c.xz + air.sun.xz * drop) / vec2(1.5, 1.0) / c.w;
@@ -222,17 +252,21 @@ fn on_old_map(p_: vec2<f32>) -> vec2<f32> {
     return ((q - vec2(4.0, -12.5)) * 4.425 + vec2(2069.0, 2176.0)) / 4096.0;
 }
 
-// What lies beyond the country: the old map, and further out ever thicker haze.
-fn beyond(p: vec2<f32>) -> vec3<f32> {
-    let s = inside(p);
-    let gone = 1.0 - smoothstep(-58.0, 0.0, s);
+// What lies beyond the country, `depth` inside its edge: the old map, and
+// further out ever thicker haze.
+fn beyond(p: vec2<f32>, depth: f32) -> vec3<f32> {
+    let gone = 1.0 - smoothstep(-58.0, 0.0, depth);
     var veil = 0.10 + 0.32 * at_sea(p) + gone;
     veil += 0.8 * (0.3 + gone) * (fbm(p * 0.028 - vec2(0.04, 0.014) * globals.time + 40.0, 4) - 0.5);
     veil = clamp(veil, 0.05, 1.0);
+    let mist = haze(p, dust(p));
+    if veil >= 1.0 {
+        return mist;
+    }
     let uv = on_old_map(p);
     let print = textureSampleLevel(old_map, old_map_sampler, uv, 0.0).rgb * vec3(1.30, 1.18, 0.95);
     let ink = mix(print, vec3(1.12, 0.98, 0.74), 0.22);
-    return mix(ink, haze(p, dust(p)), veil);
+    return mix(ink, mist, veil);
 }
 
 fn ripples(p: vec2<f32>) -> f32 {
@@ -266,28 +300,44 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     var color = pbr.material.base_color;
 
+    // Near the edge of the world, how far it has turned into the old map.
+    @if(PAINT || WATER)
+    let deep = depth(p.xz);
+    @if(PAINT || WATER)
+    let e = edge_at(p.xz, deep);
+
+    // What moves over the land wears evenly: noise fixed in the world would
+    // crawl over it.
+    @if(PAINT && CLEAN) {
+        let lum = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
+        color = vec4(mix(color.rgb * 0.9, lum * vec3(1.10, 1.0, 0.84) * 0.9, 0.18), color.a);
+        pbr.material.base_color = color;
+    }
     // Nothing in this country is clean: dust and wear mottle every surface,
     // and pull its color toward the dun of the dust. The fine grain fades out
     // with distance, where it would only shimmer.
     // Walls are drawn across their face instead, finer, since they are small:
     // blotched, and streaked where rain and soot ran down them.
-    @if(PAINT)
-    if air.world.w > 0.5 {
-        let lum = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
-        color = vec4(mix(color.rgb * 0.9, lum * vec3(1.10, 1.0, 0.84) * 0.9, 0.18), color.a);
-        pbr.material.base_color = color;
-    } else {
+    // None of it shows where the old map has wholly taken over.
+    @if(PAINT && !CLEAN)
+    if e < 1.0 {
         var grime = 0.55 * fbm(p.xz * 0.4 + 7.0, 3) + 0.45 * fbm(p.xz * 2.2 + p.y * 0.7, 3);
-        var grain = noise(p.xz * 9.0 + p.y * 5.0);
         let wall = 1.0 - smoothstep(0.35, 0.75, abs(pbr.N.y));
+        let u = vec2(p.x + p.z, p.y);
         if wall > 0.0 {
-            let u = vec2(p.x + p.z, p.y);
             let streaks = fbm(vec2(u.x * 7.0, u.y * 0.9) + 3.0, 3);
             let blotch = fbm(u * 3.0 + 11.0, 3);
             grime = mix(grime, smoothstep(0.36, 0.64, 0.55 * streaks + 0.45 * blotch), wall);
-            grain = mix(grain, noise(u * 16.0), wall);
         }
-        grain = mix(grain, 0.6, smoothstep(14.0, 40.0, far));
+        var grain = 0.6;
+        let close = 1.0 - smoothstep(14.0, 40.0, far);
+        if close > 0.0 {
+            var fine = noise(p.xz * 9.0 + p.y * 5.0);
+            if wall > 0.0 {
+                fine = mix(fine, noise(u * 16.0), wall);
+            }
+            grain = mix(0.6, fine, close);
+        }
         let worn = color.rgb * mix(mix(0.68, 0.5, wall), 1.10, grime) * mix(0.86, 1.04, grain);
         let lum = dot(worn, vec3(0.2126, 0.7152, 0.0722));
         color = vec4(mix(worn, lum * vec3(1.10, 1.0, 0.84), 0.12 + 0.12 * grime), color.a);
@@ -311,8 +361,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr.material.base_color = color;
     }
 
-    @if(PAINT || WATER)
-    let e = edge(p.xz);
     // Where only the old map shows, there is nothing to light.
     @if(PAINT || WATER)
     if e < 1.0 {
@@ -414,7 +462,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     @if(PAINT || WATER)
     if e > 0.0 {
-        color = vec4(mix(color.rgb, beyond(p.xz), e), mix(color.a, 1.0, e));
+        color = vec4(mix(color.rgb, beyond(p.xz, deep), e), mix(color.a, 1.0, e));
     }
 
     @if(CLOUD || SMOKE || DUST) {
@@ -470,7 +518,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
 
     @if(OLD_MAP) {
-        color = vec4(beyond(p.xz), 1.0);
+        color = vec4(beyond(p.xz, inside(p.xz)), 1.0);
     }
 
     var out: FragmentOutput;

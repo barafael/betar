@@ -1,13 +1,12 @@
 //! Land, sea, buildings, ships and light.
 
-use crate::air::{self, AirMaterial, Kind, Paint};
-use crate::lowpoly::Lp;
+use crate::air::{self, AirMaterial, Kind, Palette};
+use crate::lowpoly::{Lp, flat_mesh};
 use crate::{buildings, terrain};
 use betar_rules::RegionId;
 use bevy::{
-    asset::RenderAssetUsages,
     light::{CascadeShadowConfigBuilder, GlobalAmbientLight},
-    mesh::{Indices, PrimitiveTopology},
+    math::vec3 as v,
     prelude::*,
 };
 use std::f32::consts::PI;
@@ -42,8 +41,7 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<AirMaterial>>,
-    paint: Res<Paint>,
-    clean: Res<air::Clean>,
+    palette: Res<Palette>,
     old_map: Res<air::OldMap>,
 ) {
     commands.spawn((
@@ -69,7 +67,7 @@ fn setup(
     for mesh in land.chain([terrain::roads_mesh()]) {
         commands.spawn((
             Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(paint.0.clone()),
+            MeshMaterial3d(palette.paint.clone()),
             bevy::light::NotShadowCaster,
         ));
     }
@@ -79,7 +77,7 @@ fn setup(
         for (mesh, from, to) in [(tile.fine, 0.0, NEAR), (tile.coarse, NEAR, f32::MAX)] {
             commands.spawn((
                 Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(paint.0.clone()),
+                MeshMaterial3d(palette.paint.clone()),
                 Transform::from_translation(tile.center),
                 bevy::camera::visibility::VisibilityRange::abrupt(from, to),
             ));
@@ -88,7 +86,7 @@ fn setup(
     for r in RegionId::ALL {
         commands.spawn((
             Mesh3d(meshes.add(buildings::mesh(r))),
-            MeshMaterial3d(paint.0.clone()),
+            MeshMaterial3d(palette.paint.clone()),
             Transform::from_translation(terrain::region_pos(r))
                 .with_scale(Vec3::splat(terrain::BUILD)),
         ));
@@ -96,30 +94,18 @@ fn setup(
     for (n, c) in terrain::villages().into_iter().enumerate() {
         commands.spawn((
             Mesh3d(meshes.add(buildings::village(c, n as u32))),
-            MeshMaterial3d(paint.0.clone()),
+            MeshMaterial3d(palette.paint.clone()),
         ));
     }
 
-    let water = materials.add(air::material(
-        Kind::Water,
-        &old_map,
-        StandardMaterial {
-            alpha_mode: AlphaMode::Blend,
-            perceptual_roughness: 0.25,
-            reflectance: 0.4,
-            ..default()
-        },
-    ));
-    let river = materials.add(air::material(
-        Kind::River,
-        &old_map,
-        StandardMaterial {
-            alpha_mode: AlphaMode::Blend,
-            perceptual_roughness: 0.25,
-            reflectance: 0.4,
-            ..default()
-        },
-    ));
+    let wet = StandardMaterial {
+        alpha_mode: AlphaMode::Blend,
+        perceptual_roughness: 0.25,
+        reflectance: 0.4,
+        ..default()
+    };
+    let water = materials.add(air::material(Kind::Water, &old_map, wet.clone()));
+    let river = materials.add(air::material(Kind::River, &old_map, wet));
     commands.spawn((
         Mesh3d(meshes.add(terrain::jordan_mesh())),
         MeshMaterial3d(river),
@@ -136,7 +122,7 @@ fn setup(
         );
         (color, offshore)
     });
-    let calm = |_: f32, _: f32| (Color::srgba(0.30, 0.40, 0.40, 0.85), CALM);
+    let calm = |_: f32, _: f32| (terrain::CALM_WATER, CALM);
     let salt = sea((22.0, 50.0), (-18.0, 52.0), 1.5, 0.02, calm);
     let g = terrain::galilee_pos();
     let (xs, zs) = ((g.x - 7.5, g.x + 7.5), (g.y - 11.0, g.y + 11.0));
@@ -159,7 +145,7 @@ fn setup(
     let mut launch = |x: f32, z: f32, ship_: Ship| {
         commands.spawn((
             Mesh3d(ship.clone()),
-            MeshMaterial3d(clean.0.clone()),
+            MeshMaterial3d(palette.clean.clone()),
             Transform::from_xyz(x, 0.0, z).with_scale(Vec3::splat(terrain::BUILD)),
             ship_,
         ));
@@ -236,17 +222,10 @@ fn sea(
         }
     }
     let positions: Vec<[f32; 3]> = flat.iter().map(Vec3::to_array).collect();
-    let normals = vec![[0.0, 1.0, 0.0]; flat.len()];
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::RENDER_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, seaward)
-    .with_inserted_indices(Indices::U32(idx))
+    flat_mesh(positions, idx)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, seaward)
 }
 
 fn bob(time: Res<Time>, mut ships: Query<(&Ship, &mut Transform)>) {
@@ -269,7 +248,7 @@ fn bob(time: Res<Time>, mut ships: Query<(&Ship, &mut Transform)>) {
             tf.translation.x = x(z);
             tf.translation.z = z;
             let step = -ship.speed.signum();
-            yaw = (-step).atan2((x(z + step) - x(z)) * 1.0);
+            yaw = (-step).atan2(x(z + step) - x(z));
         }
         let p = tf.translation;
         tf.translation.y = SWELL * air::swell(p.x, p.z, t);
@@ -282,8 +261,7 @@ fn bob(time: Res<Time>, mut ships: Query<(&Ship, &mut Transform)>) {
 /// A Roman merchantman.
 fn ship_mesh() -> Mesh {
     let mut l = Lp::default();
-    let v = Vec3::new;
-    let wood = [0.38, 0.29, 0.21];
+    let wood = buildings::WOOD;
     // The hull swells amidships and sweeps up to bow and stern.
     let wide = |x: f32| 0.23 * (1.0 - x * x).max(0.0).sqrt();
     let rail = |x: f32| 0.15 + 0.22 * x.powi(4);
@@ -314,7 +292,7 @@ fn ship_mesh() -> Mesh {
         )
     };
     let far = Vec3::X * 50.0;
-    let cream = [0.78, 0.74, 0.65];
+    let cream = buildings::CREAM;
     for (y0, y1, c) in [
         (0.0, 0.4, cream),
         (0.4, 0.62, [0.52, 0.18, 0.14]),

@@ -2,7 +2,7 @@ use crate::*;
 
 /// One thing a player can do.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Move {
+pub(crate) enum Move {
     Order(RegionId, Order),
     Posture(RegionId, Posture),
     Answer(u8),
@@ -10,18 +10,31 @@ enum Move {
 }
 
 impl Move {
-    fn effect(self, dice: &mut Dice) -> Effect {
+    /// The effect. Only an order takes `rolls`, for the losses if it is an
+    /// attack.
+    pub(crate) fn effect(self, rolls: impl FnOnce() -> [Roll; 2]) -> Effect {
         match self {
             Move::Order(at, order) => Effect::Rebel {
                 at,
                 order,
-                rolls: dice.rolls(),
+                rolls: rolls(),
             },
             Move::Posture(at, posture) => Effect::Posture { at, posture },
             Move::Answer(choice) => Effect::Answer { choice },
             Move::End => Effect::EndRebelPhase,
         }
     }
+}
+
+/// Every order worth weighing at `r`: the simple ones, lying in wait on each
+/// road, and marching each of `counts` bands down each path. Not all of them
+/// are allowed.
+pub(crate) fn candidates(r: RegionId, counts: &[i32]) -> impl Iterator<Item = Order> + '_ {
+    let traps = r.neighbors().map(|road| Order::Trap { road });
+    let marches = r
+        .paths()
+        .flat_map(move |to| counts.iter().map(move |&count| Order::March { to, count }));
+    Order::SIMPLE.into_iter().chain(traps).chain(marches)
 }
 
 type Bot = fn(&GameState) -> Move;
@@ -32,7 +45,7 @@ fn play(seed: u64, bot: Bot) -> (GameState, Vec<Effect>) {
     let mut record = vec![];
     while s.outcome.is_none() {
         let e = match s.phase {
-            Phase::Rebels => bot(&s).effect(&mut dice),
+            Phase::Rebels => bot(&s).effect(|| dice.rolls()),
             Phase::Romans => rome::next_effect(&s),
         };
         apply_effect(&mut s, &e).expect("legal effect");
@@ -110,12 +123,9 @@ fn sensible(s: &GameState, r: RegionId) -> Posture {
 
 /// Whether a place's posture has stopped making sense.
 fn wasted(s: &GameState, r: RegionId) -> bool {
-    let reg = s.region(r);
-    match reg.posture {
-        Posture::Dig => reg.tunnels >= MAX_TUNNELS,
-        Posture::Forage => reg.support == 0,
-        Posture::Recruit => s.recruits(r) == 0,
+    match s.region(r).posture {
         Posture::LieLow => sensible(s, r) != Posture::LieLow,
+        p => posture_idle(s, r, p).is_some(),
     }
 }
 
@@ -163,17 +173,9 @@ fn reckless(s: &GameState) -> Move {
 /// Where a column is foretold to walk a road next to `r`, the road to lie in
 /// wait on, and how strong the column is.
 fn foretold_road(s: &GameState, r: RegionId) -> Option<(RegionId, i32)> {
-    rome::forecast(s).into_iter().find_map(|i| {
-        let to = i.to?;
-        let strength = s.column(i.column)?.strength;
-        if i.from == r && r.borders(to) {
-            Some((to, strength))
-        } else if to == r {
-            Some((i.from, strength))
-        } else {
-            None
-        }
-    })
+    rome::forecast(s)
+        .into_iter()
+        .find_map(|i| Some((i.road_from(r)?, s.column(i.column)?.strength)))
 }
 
 /// Strikes when it expects to win; vanishes when something stronger is close.
@@ -326,12 +328,7 @@ fn options(s: &GameState, changed: &[RegionId]) -> Vec<Move> {
                 }
             }
         }
-        let simple = [Order::Hide, Order::Ambush, Order::Storm, Order::Proclaim];
-        let traps = r.neighbors().map(|road| Order::Trap { road });
-        let marches = r
-            .paths()
-            .flat_map(|to| [f, f / 2].map(|count| Order::March { to, count }));
-        for o in simple.into_iter().chain(traps).chain(marches) {
+        for o in candidates(r, &[f, f / 2]) {
             if ok(s, r, o) && !all.contains(&Move::Order(r, o)) {
                 all.push(Move::Order(r, o));
             }
@@ -353,7 +350,7 @@ fn rollout(mut s: GameState, dice: &mut Dice) -> f32 {
                 .fold(0, |h, r| h * 100 + r.percent() as u64);
         }
         let e = match s.phase {
-            Phase::Rebels => careful(&s).effect(dice),
+            Phase::Rebels => careful(&s).effect(|| dice.rolls()),
             Phase::Romans => rome::next_effect(&s),
         };
         apply_effect(&mut s, &e).expect("legal effect");
@@ -374,7 +371,7 @@ fn lookahead(s: &GameState, dice: &mut Dice, tries: u32, changed: &[RegionId]) -
         let mut score = 0.0;
         for _ in 0..tries {
             let mut t = s.clone();
-            apply_effect(&mut t, &m.effect(dice)).expect("legal effect");
+            apply_effect(&mut t, &m.effect(|| dice.rolls())).expect("legal effect");
             score += rollout(t, dice);
         }
         if score > best.0 {
@@ -488,7 +485,7 @@ fn tally_game(seed: u64, bot: Result<Bot, u32>, tally: &mut Tally) {
                     }
                     Move::Answer(_) => {}
                 }
-                m.effect(&mut dice)
+                m.effect(|| dice.rolls())
             }
             Phase::Romans => rome::next_effect(&s),
         };
@@ -589,9 +586,9 @@ fn forecast_comes_true() {
                         let foretold = rome::forecast(&s);
                         apply_effect(&mut s, &Effect::EndRebelPhase).unwrap();
                         let mut seen = vec![];
-                        while s.phase == Phase::Romans && s.outcome.is_none() {
+                        while s.romans_moving() {
                             let e = rome::next_effect(&s);
-                            if let Effect::MoveColumn { column, to } = e
+                            if let Effect::MoveColumn { column, to, .. } = e
                                 && !seen.contains(&column)
                             {
                                 seen.push(column);
@@ -601,7 +598,7 @@ fn forecast_comes_true() {
                             apply_effect(&mut s, &e).unwrap();
                         }
                     }
-                    m => apply_effect(&mut s, &m.effect(&mut dice)).unwrap(),
+                    m => apply_effect(&mut s, &m.effect(|| dice.rolls())).unwrap(),
                 }
             } else {
                 let e = rome::next_effect(&s);
@@ -643,6 +640,7 @@ fn trap_springs_on_its_road() {
         &Effect::MoveColumn {
             column: id,
             to: RegionId::Betar,
+            why: Why::Patrol,
         },
     )
     .unwrap();

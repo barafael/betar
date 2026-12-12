@@ -13,7 +13,7 @@ impl Roll {
     }
 
     pub fn percent(self) -> i32 {
-        i32::from(self.0.min(99))
+        i32::from(self.0)
     }
 
     /// Pick from an inclusive range.
@@ -25,9 +25,7 @@ impl Roll {
     pub fn scale(self, x: f32, lo: f32, hi: f32) -> i32 {
         (x * (lo + (hi - lo) * self.percent() as f32 / 99.0)).round() as i32
     }
-}
 
-impl Roll {
     /// A roll drawn from a hash.
     pub(crate) fn from_hash(h: u64) -> Self {
         Roll((((h >> 32) * 100) >> 32) as u8)

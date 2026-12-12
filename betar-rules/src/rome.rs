@@ -50,6 +50,37 @@ pub struct Intent {
     pub why: Why,
 }
 
+impl Intent {
+    /// The far end, seen from `r`, of the road it walks, if that road
+    /// touches `r`.
+    pub fn road_from(&self, r: RegionId) -> Option<RegionId> {
+        let to = self.to?;
+        if self.from == r {
+            Some(to)
+        } else if to == r {
+            Some(self.from)
+        } else {
+            None
+        }
+    }
+
+    /// Whether it walks the road between `a` and `b`, either way.
+    pub fn walks(&self, a: RegionId, b: RegionId) -> bool {
+        self.road_from(a) == Some(b)
+    }
+}
+
+/// The column foretold to walk the road between `a` and `b`, if any.
+pub fn foretold_on<'s>(
+    s: &'s GameState,
+    intents: &[Intent],
+    a: RegionId,
+    b: RegionId,
+) -> Option<&'s Column> {
+    let i = intents.iter().find(|i| i.walks(a, b))?;
+    s.column(i.column)
+}
+
 /// The place a column at `from` should march on, if anything looks amiss.
 pub fn target(s: &GameState, from: RegionId) -> Option<RegionId> {
     RegionId::ALL
@@ -90,7 +121,8 @@ fn convoy(
             (c, Effect::Wait { column }, Why::Haul)
         } else {
             let to = step(route[m]);
-            (c, Effect::MoveColumn { column, to }, Why::Haul)
+            let why = Why::Haul;
+            (c, Effect::MoveColumn { column, to, why }, why)
         };
     }
     let loud = RegionId::ALL
@@ -106,7 +138,7 @@ fn convoy(
         return (c, sweep, why);
     }
     let to = step(goal);
-    (c, Effect::MoveColumn { column, to }, why)
+    (c, Effect::MoveColumn { column, to, why }, why)
 }
 
 /// What the next column to act will do, and why.
@@ -144,7 +176,7 @@ pub fn decide(s: &GameState) -> Option<(Column, Effect, Why)> {
         }
     };
     let to = to.expect("every region has a road");
-    Some((c, Effect::MoveColumn { column, to }, why))
+    Some((c, Effect::MoveColumn { column, to, why }, why))
 }
 
 /// The next Roman effect of this phase.
@@ -152,16 +184,24 @@ pub fn next_effect(s: &GameState) -> Effect {
     decide(s).map_or(Effect::EndRomanPhase, |(_, e, _)| e)
 }
 
+/// Play out the rest of the Roman phase.
+pub fn finish_phase(s: &mut GameState) {
+    while s.romans_moving() {
+        let e = next_effect(s);
+        apply_effect(s, &e).expect("Rome plays by the rules");
+    }
+}
+
 /// What every column will do first, if the rebels end the month now.
 pub fn forecast(s: &GameState) -> Vec<Intent> {
-    let mut s = s.clone();
+    let mut s = s.without_history();
     // An open dilemma is foreseen as left alone.
     s.dilemma = None;
     if s.phase == Phase::Rebels && apply_effect(&mut s, &Effect::EndRebelPhase).is_err() {
         return vec![];
     }
     let mut intents: Vec<Intent> = vec![];
-    while s.phase == Phase::Romans && s.outcome.is_none() {
+    while s.romans_moving() {
         let Some((c, e, why)) = decide(&s) else { break };
         if intents.iter().all(|i| i.column != c.id) {
             let to = match e {

@@ -8,8 +8,9 @@
 //! the frames that took over twice the median.
 
 use crate::camera::View;
-use crate::session::Session;
-use betar_rules::{Order, Phase, Posture, RegionId, preview};
+use crate::session::{Screen, Session};
+use crate::{arg, has_flag};
+use betar_rules::{Order, Posture, RegionId, preview};
 use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
@@ -21,7 +22,8 @@ pub struct DevPlugin;
 #[derive(Resource)]
 struct Shot {
     path: String,
-    cam: Option<Vec<f32>>,
+    /// Where the camera looks: x, z, distance, yaw, pitch.
+    cam: Option<[f32; 5]>,
     select: Option<RegionId>,
     months: u32,
     help: bool,
@@ -35,26 +37,25 @@ struct Shot {
 
 impl Plugin for DevPlugin {
     fn build(&self, app: &mut App) {
-        let args: Vec<String> = std::env::args().collect();
-        let value = |flag: &str| {
-            let i = args.iter().position(|a| a == flag)?;
-            args.get(i + 1).cloned()
-        };
-        let Some(path) = value("--shot") else { return };
+        let Some(path) = arg("--shot") else { return };
+        let number = |flag| arg(flag).and_then(|v| v.parse().ok());
+        let cam: Option<Vec<f32>> =
+            arg("--cam").map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect());
+        let benching = has_flag("--bench");
         app.insert_resource(Shot {
             path,
-            cam: value("--cam").map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()),
-            select: value("--select")
+            cam: cam.and_then(|v| v.try_into().ok()),
+            select: arg("--select")
                 .and_then(|v| RegionId::ALL.into_iter().find(|r| format!("{r:?}") == v)),
-            months: value("--months").and_then(|v| v.parse().ok()).unwrap_or(0),
-            wait: value("--wait").and_then(|v| v.parse().ok()).unwrap_or(4.0),
-            bench: args.iter().any(|a| a == "--bench"),
-            help: args.iter().any(|a| a == "--help-open"),
-            trap: args.iter().any(|a| a == "--trap"),
-            dilemma: args.iter().any(|a| a == "--dilemma"),
+            months: number("--months").map_or(0, |m: f32| m as u32),
+            wait: number("--wait").unwrap_or(4.0),
+            bench: benching,
+            help: has_flag("--help-open"),
+            trap: has_flag("--trap"),
+            dilemma: has_flag("--dilemma"),
         })
-        .add_systems(Update, shoot);
-        if args.iter().any(|a| a == "--bench") {
+        .add_systems(Update, (autoplay, stage, shoot).chain());
+        if benching {
             app.insert_resource(Started(std::time::Instant::now()))
                 .add_systems(Startup, unchain)
                 .add_systems(Update, bench);
@@ -62,58 +63,73 @@ impl Plugin for DevPlugin {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn shoot(
-    mut commands: Commands,
+/// Whether the months to play by themselves are still going.
+fn playing(shot: &Shot, session: &Session) -> bool {
+    let s = session.state();
+    s.month <= shot.months && s.outcome.is_none()
+}
+
+/// Plays the first months: answers each dilemma, sets every place to work,
+/// and storms and mints wherever it can.
+fn autoplay(shot: Res<Shot>, mut session: ResMut<Session>) {
+    if !playing(&shot, &session) || !session.state().planning() {
+        return;
+    }
+    if session.state().dilemma.is_some() {
+        session.answer(0);
+        if session.state().dilemma.is_some() {
+            session.answer(1);
+        }
+    }
+    for r in RegionId::ALL {
+        let reg = session.state().region(r);
+        if reg.fighters > 0 {
+            let p = if reg.support >= 2 {
+                Posture::Recruit
+            } else {
+                Posture::Dig
+            };
+            session.posture(r, p);
+        }
+    }
+    for order in [Order::Storm, Order::Proclaim] {
+        for r in RegionId::ALL {
+            if preview(session.state(), r, order).is_ok() {
+                session.order(r, order);
+            }
+        }
+    }
+    session.end_month();
+}
+
+/// Sets up what the shot shows, once the months are played.
+fn stage(
     shot: Res<Shot>,
-    time: Res<Time>,
     mut session: ResMut<Session>,
+    mut screen: ResMut<Screen>,
     mut view: Single<&mut View>,
-    mut exit: MessageWriter<AppExit>,
-    mut ready_at: Local<Option<f32>>,
-    mut taken: Local<bool>,
+    mut done: Local<bool>,
 ) {
-    let now = time.elapsed_secs();
-    session.show_help = shot.help;
-    if let Some(&[x, z, dist, yaw, pitch]) = shot.cam.as_deref() {
+    if let Some([x, z, dist, yaw, pitch]) = shot.cam {
         view.focus = Vec2::new(x, z);
         (view.dist, view.yaw, view.pitch) = (dist, yaw, pitch);
     }
-    if session.state.month <= shot.months && session.state.outcome.is_none() {
-        if session.state.phase == Phase::Rebels {
-            if session.state.dilemma.is_some() {
-                session.answer(0);
-                if session.state.dilemma.is_some() {
-                    session.answer(1);
-                }
-            }
-            for r in RegionId::ALL {
-                let reg = session.state.region(r);
-                if reg.fighters > 0 {
-                    let p = if reg.support >= 2 {
-                        Posture::Recruit
-                    } else {
-                        Posture::Dig
-                    };
-                    session.posture(r, p);
-                }
-            }
-            for order in [Order::Storm, Order::Proclaim] {
-                for r in RegionId::ALL {
-                    if preview(&session.state, r, order).is_ok() {
-                        session.order(r, order);
-                    }
-                }
-            }
-            session.end_month();
-        }
+    screen.set_if_neq(Screen {
+        selected: if playing(&shot, &session) {
+            None
+        } else {
+            shot.select
+        },
+        show_help: shot.help,
+        dilemma_aside: !shot.dilemma,
+    });
+    if *done || playing(&shot, &session) {
         return;
     }
-    session.selected = shot.select;
-    session.dilemma_aside = !shot.dilemma;
-    if shot.trap && !*taken && session.state.regions.iter().all(|r| r.trap.is_none()) {
-        let s = &session.state;
-        let trap = betar_rules::rome::forecast(s).into_iter().find_map(|i| {
+    *done = true;
+    if shot.trap {
+        let s = session.state();
+        let trap = session.forecast().iter().find_map(|i| {
             let to = i.to?;
             [(to, i.from), (i.from, to)]
                 .into_iter()
@@ -123,13 +139,28 @@ fn shoot(
             session.order(r, Order::Trap { road });
         }
     }
-    let at = *ready_at.get_or_insert(
-        now + if shot.bench {
-            WARM_UP + MEASURE
-        } else {
-            shot.wait
-        },
-    );
+}
+
+/// Saves the screenshot once things have settled, then quits.
+fn shoot(
+    mut commands: Commands,
+    shot: Res<Shot>,
+    session: Res<Session>,
+    time: Res<Time>,
+    mut exit: MessageWriter<AppExit>,
+    mut ready_at: Local<Option<f32>>,
+    mut taken: Local<bool>,
+) {
+    if playing(&shot, &session) {
+        return;
+    }
+    let now = time.elapsed_secs();
+    let settle = if shot.bench {
+        WARM_UP + MEASURE
+    } else {
+        shot.wait
+    };
+    let at = *ready_at.get_or_insert(now + settle);
     if now >= at && !*taken {
         *taken = true;
         commands

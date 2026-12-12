@@ -1,13 +1,14 @@
 //! Wind and weather: the shader that moves things, and what drifts on the air.
 
-use crate::lowpoly::{Lp, Rgb, hash};
-use crate::session::Session;
+use crate::lowpoly::{Lp, Rgb, flat_mesh, hash};
+use crate::session::{NewGame, Session};
 use crate::terrain;
 use betar_rules::RegionId;
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
     light::NotShadowCaster,
-    mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology},
+    math::vec3 as v,
+    mesh::MeshVertexBufferLayoutRef,
     pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
     render::render_resource::{
@@ -22,7 +23,11 @@ pub type AirMaterial = ExtendedMaterial<StandardMaterial, Air>;
 /// What a material is. Each kind compiles its own variant of `air.wesl`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
+    /// What belongs to the land, worn and burned with it.
     Paint,
+    /// What only passes over the land, and wears evenly: noise fixed in the
+    /// world would crawl over it.
+    Clean,
     Water,
     /// Water that flows along its uv.
     River,
@@ -37,17 +42,18 @@ pub enum Kind {
 
 impl Kind {
     /// What the shader calls it.
-    fn name(self) -> &'static str {
+    fn names(self) -> &'static [&'static str] {
         match self {
-            Kind::Paint => "PAINT",
-            Kind::Water => "WATER",
-            Kind::River => "RIVER",
-            Kind::Cloud => "CLOUD",
-            Kind::Mist => "MIST",
-            Kind::Storm => "STORM",
-            Kind::OldMap => "OLD_MAP",
-            Kind::Smoke => "SMOKE",
-            Kind::Dust => "DUST",
+            Kind::Paint => &["PAINT"],
+            Kind::Clean => &["PAINT", "CLEAN"],
+            Kind::Water => &["WATER"],
+            Kind::River => &["WATER", "RIVER"],
+            Kind::Cloud => &["CLOUD"],
+            Kind::Mist => &["MIST"],
+            Kind::Storm => &["STORM"],
+            Kind::OldMap => &["OLD_MAP"],
+            Kind::Smoke => &["SMOKE"],
+            Kind::Dust => &["DUST"],
         }
     }
 }
@@ -56,8 +62,7 @@ impl Kind {
 struct AirUniform {
     clouds: [Vec4; CLOUDS.len()],
     waves: [Vec4; WAVES.len()],
-    /// The center (xy) and radius (z) of the world; w is 1 on what moves,
-    /// which wears evenly, since noise fixed in the world would crawl over it.
+    /// The center (xy) and radius (z) of the world.
     world: Vec4,
     /// Toward the sun.
     sun: Vec4,
@@ -117,13 +122,7 @@ impl MaterialExtension for Air {
         _: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        let kind = key.bind_group_data;
-        // A river is water too.
-        let names = match kind {
-            Kind::River => &["WATER", "RIVER"][..],
-            _ => &[kind.name()][..],
-        };
-        for &name in names {
+        for &name in key.bind_group_data.names() {
             descriptor.vertex.shader_defs.push(name.into());
             if let Some(fragment) = &mut descriptor.fragment {
                 fragment.shader_defs.push(name.into());
@@ -202,18 +201,17 @@ fn cloud_at(c: Vec4, time: f32) -> Vec3 {
     Vec3::new(x, c.y, c.z)
 }
 
-/// The one matte material for everything with vertex colors that belongs to
-/// the land, and so burns with it.
+/// The materials most things are drawn with.
 #[derive(Resource)]
-pub struct Paint(pub Handle<AirMaterial>);
-
-/// The same, for what only passes over the land: soldiers, ships, birds.
-#[derive(Resource)]
-pub struct Clean(pub Handle<AirMaterial>);
-
-/// The dust raised by fighting: soft and see-through.
-#[derive(Resource)]
-pub struct Dust(pub Handle<AirMaterial>);
+pub struct Palette {
+    /// Matte, for everything with vertex colors that belongs to the land, and
+    /// so burns with it.
+    pub paint: Handle<AirMaterial>,
+    /// The same, for what only passes over the land: soldiers, ships, birds.
+    pub clean: Handle<AirMaterial>,
+    /// The dust raised by fighting: soft and see-through.
+    pub dust: Handle<AirMaterial>,
+}
 
 /// Reads the old map. Must come before any material is made.
 fn load_old_map(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
@@ -229,25 +227,21 @@ fn load_old_map(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     commands.insert_resource(OldMap(images.add(image)));
 }
 
-fn make_paint(
+fn make_palette(
     mut commands: Commands,
     mut materials: ResMut<Assets<AirMaterial>>,
     old_map: Res<OldMap>,
 ) {
-    let paint = material(
-        Kind::Paint,
-        &old_map,
-        StandardMaterial {
-            perceptual_roughness: 0.95,
-            reflectance: 0.15,
-            ..default()
-        },
-    );
-    let mut clean = paint.clone();
-    clean.extension.data.world.w = 1.0;
-    commands.insert_resource(Clean(materials.add(clean)));
-    commands.insert_resource(Paint(materials.add(paint)));
-    commands.insert_resource(Dust(materials.add(haze(Kind::Dust, &old_map, 25.0))));
+    let matte = StandardMaterial {
+        perceptual_roughness: 0.95,
+        reflectance: 0.15,
+        ..default()
+    };
+    commands.insert_resource(Palette {
+        paint: materials.add(material(Kind::Paint, &old_map, matte.clone())),
+        clean: materials.add(material(Kind::Clean, &old_map, matte)),
+        dust: materials.add(haze(Kind::Dust, &old_map, 25.0)),
+    });
 }
 
 /// How far and how deep the land around each region has burned, from the
@@ -269,29 +263,28 @@ fn scars_of(clashes: &[RegionId]) -> [Vec4; RegionId::COUNT] {
 fn burn(
     session: Res<Session>,
     time: Res<Time>,
-    paint: Res<Paint>,
+    palette: Res<Palette>,
+    mut new_game: MessageReader<NewGame>,
     mut materials: ResMut<Assets<AirMaterial>>,
     mut shown: Local<Option<[Vec4; RegionId::COUNT]>>,
 ) {
-    let goal = scars_of(&session.state.clashes);
-    let now = shown.get_or_insert(goal);
+    let goal = scars_of(&session.state().clashes);
     // A new game starts unburned at once.
-    let fresh = goal.iter().zip(now.iter()).any(|(g, n)| g.w < n.w);
+    if new_game.read().count() > 0 {
+        *shown = None;
+    }
+    let now = shown.get_or_insert(goal);
     for (n, g) in now.iter_mut().zip(goal) {
-        if fresh {
+        n.smooth_nudge(&g, 1.5, time.delta_secs());
+        if n.distance(g) < 0.002 {
             *n = g;
-        } else {
-            n.smooth_nudge(&g, 1.5, time.delta_secs());
-            if n.distance(g) < 0.002 {
-                *n = g;
-            }
         }
     }
     // Only touched when it changes: that sends the material to the GPU again.
     if materials
-        .get(&paint.0)
+        .get(&palette.paint)
         .is_some_and(|m| m.extension.data.scars != *now)
-        && let Some(mut m) = materials.get_mut(&paint.0)
+        && let Some(mut m) = materials.get_mut(&palette.paint)
     {
         m.extension.data.scars = *now;
     }
@@ -303,9 +296,9 @@ impl Plugin for AirPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "shaders/air.wesl");
         app.add_plugins(MaterialPlugin::<AirMaterial>::default())
-            .add_systems(PreStartup, (load_old_map, make_paint).chain())
+            .add_systems(PreStartup, (load_old_map, make_palette).chain())
             .add_systems(Startup, setup)
-            .add_systems(Update, (drift, (fly, beat).chain(), smoke, signal, burn));
+            .add_systems(Update, (drift, fly, smoke, signal, burn));
     }
 }
 
@@ -316,8 +309,6 @@ struct Cloud(Vec4);
 struct Gull {
     home: Vec3,
     phase: f32,
-    /// How far the wings are raised, in radians; below 0 they beat down.
-    beat: f32,
 }
 
 /// A gull's wing, on the left (-1) or right (1), hinged at its body.
@@ -340,7 +331,7 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<AirMaterial>>,
     old_map: Res<OldMap>,
-    clean: Res<Clean>,
+    palette: Res<Palette>,
 ) {
     let cloud = materials.add(haze(Kind::Cloud, &old_map, 60.0));
     for (n, c) in CLOUDS.into_iter().enumerate() {
@@ -412,19 +403,18 @@ fn setup(
             commands
                 .spawn((
                     Mesh3d(gull.clone()),
-                    MeshMaterial3d(clean.0.clone()),
+                    MeshMaterial3d(palette.clean.clone()),
                     Transform::default(),
                     Gull {
                         home: Vec3::new(x, 3.0 + 1.5 * hash(k), z),
                         phase: 6.3 * hash(k + 50),
-                        beat: 0.0,
                     },
                 ))
                 .with_children(|g| {
                     for (s, wing) in &wings {
                         g.spawn((
                             Mesh3d(wing.clone()),
-                            MeshMaterial3d(clean.0.clone()),
+                            MeshMaterial3d(palette.clean.clone()),
                             Transform::from_xyz(0.0, 0.01, 0.0),
                             Wing(*s),
                         ));
@@ -515,15 +505,7 @@ fn mist_mesh() -> Mesh {
             idx.extend([a, a + 1, a + w, a + 1, a + w + 1, a + w]);
         }
     }
-    let n = vec![[0.0, 1.0, 0.0]; pos.len()];
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::RENDER_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, n)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-    .with_inserted_indices(Indices::U32(idx))
+    flat_mesh(pos, idx).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
 }
 
 const GULL_WHITE: Rgb = [0.90, 0.89, 0.86];
@@ -537,7 +519,6 @@ fn gull_body() -> Mesh {
 /// One wing, from its root along the body out to the tip on side `s`.
 fn gull_wing(s: f32) -> Mesh {
     let mut l = Lp::default();
-    let v = Vec3::new;
     l.leaf(
         v(0.0, 0.0, -0.06),
         v(0.0, 0.0, 0.06),
@@ -559,10 +540,15 @@ fn drift(time: Res<Time>, mut clouds: Query<(&Cloud, &mut Transform)>) {
     }
 }
 
-/// Gulls wheel around, flapping now and then.
-fn fly(time: Res<Time>, mut gulls: Query<(&mut Gull, &mut Transform)>) {
+/// Gulls wheel around, flapping now and then. The wings beat about their
+/// roots, which turns their normals with them.
+fn fly(
+    time: Res<Time>,
+    mut gulls: Query<(&Gull, &mut Transform, &Children)>,
+    mut wings: Query<(&Wing, &mut Transform), Without<Gull>>,
+) {
     let t = time.elapsed_secs_wrapped();
-    for (mut g, mut tf) in &mut gulls {
+    for (g, mut tf, children) in &mut gulls {
         let a = g.phase + t * (0.16 + 0.014 * g.phase);
         let r = 2.0 + 0.4 * g.phase;
         let (sin, cos) = a.sin_cos();
@@ -575,15 +561,12 @@ fn fly(time: Res<Time>, mut gulls: Query<(&mut Gull, &mut Transform)>) {
         tf.rotation = Quat::from_rotation_y(-a) * Quat::from_rotation_z(0.35);
         // Now and then a few wingbeats between glides.
         let flap = (t * 0.22 + g.phase).sin().max(0.0);
-        g.beat = 0.12 + 0.6 * flap * (t * 4.0 + g.phase).sin();
-    }
-}
-
-/// Wings beat about their roots, which turns their normals with them.
-fn beat(gulls: Query<&Gull>, mut wings: Query<(&Wing, &ChildOf, &mut Transform)>) {
-    for (wing, of, mut tf) in &mut wings {
-        if let Ok(g) = gulls.get(of.parent()) {
-            tf.rotation = Quat::from_rotation_z(wing.0 * g.beat);
+        // How far the wings are raised, in radians; below 0 they beat down.
+        let beat = 0.12 + 0.6 * flap * (t * 4.0 + g.phase).sin();
+        for &child in children {
+            if let Ok((wing, mut tf)) = wings.get_mut(child) {
+                tf.rotation = Quat::from_rotation_z(wing.0 * beat);
+            }
         }
     }
 }
@@ -601,7 +584,7 @@ fn smoke(time: Res<Time>, mut puffs: Query<(&Smoke, &mut Transform)>) {
 /// Noisy places smoke, thicker the louder they are.
 fn signal(session: Res<Session>, time: Res<Time>, mut puffs: Query<(&Signal, &mut Smoke)>) {
     for (Signal(r), mut s) in &mut puffs {
-        let goal = session.state.region(*r).noise as f32 * 1.5;
+        let goal = session.state().region(*r).noise as f32 * 1.5;
         s.size.smooth_nudge(&goal, 2.0, time.delta_secs());
     }
 }

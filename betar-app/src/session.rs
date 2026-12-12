@@ -2,9 +2,10 @@
 //! also records the effect; a network layer would hook in there.
 
 use betar_rules::{
-    Dice, Effect, GameState, Goal, Order, Phase, Posture, RegionId, apply_effect, rome, scenario,
+    Dice, Effect, GameState, Goal, Intent, Order, Posture, RegionId, apply_effect, rome, scenario,
 };
 use bevy::prelude::*;
+use std::sync::OnceLock;
 
 /// Pause between Roman moves, so they can be followed.
 const ROMAN_PACE: f32 = 0.6;
@@ -14,15 +15,38 @@ const ROMAN_PACE: f32 = 0.6;
 #[derive(Resource, Default, PartialEq)]
 pub struct Marching(pub bool);
 
-#[derive(Resource)]
-pub struct Session {
-    pub state: GameState,
-    pub record: Vec<Effect>,
+/// A new game has begun: what the view remembers of the old one goes.
+#[derive(Message)]
+pub struct NewGame;
+
+/// Whatever the player looks at, which is not part of the game.
+#[derive(Resource, PartialEq)]
+pub struct Screen {
     pub selected: Option<RegionId>,
     pub show_help: bool,
     /// The month's dilemma is set aside to look at the map first.
     pub dilemma_aside: bool,
+}
+
+impl Default for Screen {
+    fn default() -> Self {
+        Self {
+            selected: None,
+            show_help: true,
+            dilemma_aside: false,
+        }
+    }
+}
+
+/// The game. It changes only when the game does, so systems can follow it
+/// with `resource_changed::<Session>`.
+#[derive(Resource)]
+pub struct Session {
+    state: GameState,
+    pub record: Vec<Effect>,
     dice: Dice,
+    /// What Rome will do if the month ends now, worked out when first asked.
+    forecast: OnceLock<Vec<Intent>>,
 }
 
 impl Session {
@@ -31,23 +55,21 @@ impl Session {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64);
-        Self::with(GameState::new(seed), seed)
+        Self::with(GameState::new(seed))
     }
 
     /// The Ascent of Beth Horon. Rome's omens are fixed; the rebels' dice
     /// still roll.
     pub fn beth_horon() -> Self {
-        Self::with(scenario::beth_horon(), 66)
+        Self::with(scenario::beth_horon())
     }
 
-    fn with(state: GameState, seed: u64) -> Self {
+    fn with(state: GameState) -> Self {
         Self {
+            dice: Dice::new(state.seed),
             state,
             record: vec![],
-            selected: None,
-            show_help: true,
-            dilemma_aside: false,
-            dice: Dice::new(seed),
+            forecast: OnceLock::new(),
         }
     }
 
@@ -57,6 +79,22 @@ impl Session {
             Goal::War => Self::new(),
             Goal::Train { .. } => Self::beth_horon(),
         }
+    }
+
+    pub fn state(&self) -> &GameState {
+        &self.state
+    }
+
+    /// Where every column will go first if the rebels end the month now;
+    /// nothing outside their planning.
+    pub fn forecast(&self) -> &[Intent] {
+        self.forecast.get_or_init(|| {
+            if self.state.planning() {
+                rome::forecast(&self.state)
+            } else {
+                vec![]
+            }
+        })
     }
 
     /// The orders given so far this month.
@@ -74,7 +112,10 @@ impl Session {
 
     pub fn submit(&mut self, effect: Effect) {
         match apply_effect(&mut self.state, &effect) {
-            Ok(()) => self.record.push(effect),
+            Ok(()) => {
+                self.record.push(effect);
+                self.forecast = OnceLock::new();
+            }
             Err(e) => warn!("{effect:?}: {e}"),
         }
     }
@@ -90,20 +131,19 @@ impl Session {
 
     pub fn answer(&mut self, choice: u8) {
         self.submit(Effect::Answer { choice });
-        self.dilemma_aside = false;
     }
 
-    /// Ends the month, unless its dilemma is still open: then it is brought
-    /// back up.
-    pub fn end_month(&mut self) {
-        if self.state.phase != Phase::Rebels || self.state.outcome.is_some() {
-            return;
+    /// Ends the month, unless its dilemma is still open: returns whether it
+    /// could.
+    pub fn end_month(&mut self) -> bool {
+        if !self.state.planning() {
+            return true;
         }
         if self.state.dilemma.is_some() {
-            self.dilemma_aside = false;
-            return;
+            return false;
         }
         self.submit(Effect::EndRebelPhase);
+        true
     }
 
     /// Rome's next move. Ending the phase waits while `marching`; returns
@@ -122,18 +162,30 @@ pub struct SessionPlugin;
 
 impl Plugin for SessionPlugin {
     fn build(&self, app: &mut App) {
-        let args: Vec<String> = std::env::args().collect();
-        let scenario = args
-            .windows(2)
-            .any(|w| w[0] == "--scenario" && w[1] == "beth-horon");
+        let scenario = crate::arg("--scenario").is_some_and(|s| s == "beth-horon");
         app.insert_resource(if scenario {
             Session::beth_horon()
         } else {
             Session::new()
         })
+        .init_resource::<Screen>()
         .init_resource::<Marching>()
+        .add_message::<NewGame>()
         .add_systems(Update, play_romans);
     }
+}
+
+/// Start a new game in place of the old.
+pub fn start(
+    session: &mut Session,
+    screen: &mut Screen,
+    new_game: &mut MessageWriter<NewGame>,
+    s: Session,
+) {
+    *session = s;
+    screen.selected = None;
+    screen.dilemma_aside = false;
+    new_game.write(NewGame);
 }
 
 fn play_romans(
@@ -142,7 +194,7 @@ fn play_romans(
     time: Res<Time>,
     mut wait: Local<f32>,
 ) {
-    if session.state.phase != Phase::Romans || session.state.outcome.is_some() {
+    if !session.state().romans_moving() {
         *wait = ROMAN_PACE;
         return;
     }

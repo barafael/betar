@@ -15,6 +15,18 @@ mod units;
 use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
 
+/// The word after `flag` on the command line.
+pub fn arg(flag: &str) -> Option<String> {
+    let mut args = std::env::args().skip_while(|a| a != flag);
+    args.next()?;
+    args.next()
+}
+
+/// Whether `flag` is on the command line.
+pub fn has_flag(flag: &str) -> bool {
+    std::env::args().any(|a| a == flag)
+}
+
 fn main() {
     // Under Wayland (seen with KWin on an AMD iGPU), presenting a frame now and
     // then stalls for a tenth of a second or more, and the screen can flash

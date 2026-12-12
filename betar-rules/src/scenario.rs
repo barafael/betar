@@ -9,8 +9,10 @@ use crate::state::*;
 /// so that the train is alone in the pass when the trap closes. See DESIGN.md,
 /// section 13.
 pub fn beth_horon() -> GameState {
-    let mut s = GameState::new(66);
-    s.dilemma = None;
+    let mut s = GameState {
+        seed: 66,
+        ..GameState::default()
+    };
     s.goal = Goal::Train {
         route: [Caesarea, Caesarea, BethHoron, Jerusalem],
         meet: [Jerusalem, Jerusalem, BethHoron, Jerusalem],
@@ -35,22 +37,8 @@ pub fn beth_horon() -> GameState {
     s.arms = 2;
     s.grain = 12;
     s.columns = vec![
-        Column {
-            id: ColumnId(1),
-            strength: 6,
-            at: Caesarea,
-            moved: false,
-            done: false,
-            kind: Kind::Train,
-        },
-        Column {
-            id: ColumnId(2),
-            strength: 8,
-            at: Jerusalem,
-            moved: false,
-            done: false,
-            kind: Kind::Legion,
-        },
+        Column::new(1, Kind::Train, 6, Caesarea),
+        Column::new(2, Kind::Legion, 8, Jerusalem),
     ];
     s.next_column = 3;
     s.log = vec![(
@@ -105,10 +93,7 @@ fn beth_horon_has_a_clean_line() {
             break;
         }
         apply_effect(&mut s, &Effect::EndRebelPhase).unwrap();
-        while s.phase == Phase::Romans && s.outcome.is_none() {
-            let e = rome::next_effect(&s);
-            apply_effect(&mut s, &e).unwrap();
-        }
+        rome::finish_phase(&mut s);
     }
     assert_eq!(
         s.outcome,
@@ -124,20 +109,14 @@ fn beth_horon_has_a_clean_line() {
 #[cfg(test)]
 mod solver {
     use super::*;
+    use crate::tests::{Move, candidates};
     use crate::{Effect, Order, Roll, apply_effect, preview, rome};
     use std::collections::{HashMap, HashSet};
     use std::hash::{DefaultHasher, Hash, Hasher};
 
-    /// What the rebels can do in a place: an order, or a posture.
-    #[derive(Clone, Copy, PartialEq, Debug)]
-    enum Act {
-        Order(Order),
-        Posture(Posture),
-    }
-
-    /// Acts ruled out of a search: month, place, act.
-    type Ban = fn(u32, RegionId, Act) -> bool;
-    type Path = Vec<(u32, RegionId, Act)>;
+    /// Moves ruled out of a search, by month.
+    type Ban = fn(u32, Move) -> bool;
+    type Path = Vec<(u32, Move)>;
 
     /// Open attacks go as badly as they can: Romans lose least, rebels most.
     /// Ambushes from hiding have sure results anyway.
@@ -163,66 +142,50 @@ mod solver {
         h.finish()
     }
 
-    fn orders(s: &GameState, ban: Ban) -> Vec<(RegionId, Act)> {
+    fn orders(s: &GameState, ban: Ban) -> Vec<Move> {
         let mut all = vec![];
         for r in RegionId::ALL {
             let f = s.region(r).fighters;
             if f > 0 {
                 for p in Posture::ALL {
-                    if p != s.region(r).posture && !ban(s.month, r, Act::Posture(p)) {
-                        all.push((r, Act::Posture(p)));
+                    let m = Move::Posture(r, p);
+                    if p != s.region(r).posture && !ban(s.month, m) {
+                        all.push(m);
                     }
                 }
             }
+            // Nothing to weigh with no orders left.
             if s.orders == 0 {
                 continue;
             }
-            let simple = [Order::Hide, Order::Ambush, Order::Storm, Order::Proclaim];
-            let traps = r.neighbors().map(|road| Order::Trap { road });
-            let marches = r.paths().flat_map(|to| {
-                let mut counts = vec![2, 4, f];
-                counts.retain(|&c| (1..=f).contains(&c));
-                counts.dedup();
-                counts
-                    .into_iter()
-                    .map(move |count| Order::March { to, count })
-            });
-            for o in simple.into_iter().chain(traps).chain(marches) {
-                let a = Act::Order(o);
-                if !ban(s.month, r, a) && preview(s, r, o).is_ok() && !all.contains(&(r, a)) {
-                    all.push((r, a));
+            for o in candidates(r, &[2, 4, f]) {
+                let m = Move::Order(r, o);
+                if !ban(s.month, m) && preview(s, r, o).is_ok() && !all.contains(&m) {
+                    all.push(m);
                 }
             }
         }
         all
     }
 
-    fn give(s: &GameState, at: RegionId, act: Act) -> GameState {
-        let mut t = s.clone();
-        let e = match act {
-            Act::Order(order) => Effect::Rebel {
-                at,
-                order,
-                rolls: DICE,
-            },
-            Act::Posture(posture) => Effect::Posture { at, posture },
-        };
-        apply_effect(&mut t, &e).expect("legal order");
+    /// What the states kept in the search do not need.
+    fn forget(mut t: GameState) -> GameState {
         t.log.clear();
         t.clashes.clear();
         t
     }
 
+    fn give(s: &GameState, m: Move) -> GameState {
+        let mut t = s.without_history();
+        apply_effect(&mut t, &m.effect(|| DICE)).expect("legal order");
+        forget(t)
+    }
+
     fn romans(s: &GameState) -> GameState {
-        let mut t = s.clone();
+        let mut t = s.without_history();
         apply_effect(&mut t, &Effect::EndRebelPhase).expect("rebel phase");
-        while t.phase == Phase::Romans && t.outcome.is_none() {
-            let e = rome::next_effect(&t);
-            apply_effect(&mut t, &e).expect("Rome plays by the rules");
-        }
-        t.log.clear();
-        t.clashes.clear();
-        t
+        rome::finish_phase(&mut t);
+        forget(t)
     }
 
     fn clean(s: &GameState) -> bool {
@@ -241,17 +204,16 @@ mod solver {
         let Some(train) = s.train().map(|t| t.at) else {
             return false;
         };
-        let near = |r: RegionId| r == train || r.borders(train);
-        for (r, o) in orders(s, ban) {
+        for m in orders(s, ban) {
             // Postures only work as the month passes, too late for the last.
-            let useful = match o {
-                Act::Order(Order::Ambush) => true,
-                Act::Order(Order::March { to, .. }) => near(to) && !s.region(to).acted,
+            let useful = match m {
+                Move::Order(_, Order::Ambush) => true,
+                Move::Order(_, Order::March { to, .. }) => to.near(train) && !s.region(to).acted,
                 _ => false,
             };
             if useful {
-                path.push((s.month, r, o));
-                if finish(&give(s, r, o), ban, path) {
+                path.push((s.month, m));
+                if finish(&give(s, m), ban, path) {
                     return true;
                 }
                 path.pop();
@@ -277,11 +239,11 @@ mod solver {
                 if s.outcome.is_some() {
                     continue;
                 }
-                for (r, o) in orders(&s, ban) {
-                    let t = give(&s, r, o);
+                for o in orders(&s, ban) {
+                    let t = give(&s, o);
                     if seen.insert(key(&t)) {
                         let mut p = path.clone();
-                        p.push((m, r, o));
+                        p.push((m, o));
                         stack.push((t, p));
                     }
                 }
@@ -314,7 +276,7 @@ mod solver {
             None => "none".into(),
             Some(p) => p
                 .iter()
-                .map(|(m, r, o)| format!("M{m} {} {o:?}", r.name()))
+                .map(|(m, o)| format!("M{m} {o:?}"))
                 .collect::<Vec<_>>()
                 .join("; "),
         }
@@ -327,21 +289,13 @@ mod solver {
         for _ in 0..games {
             let mut s = beth_horon();
             while s.outcome.is_none() {
-                let options = orders(&s, |_, _, _| false);
+                let options = orders(&s, |_, _| false);
                 // Ending the month early is one choice among the orders.
                 let k = dice.roll().within((0, options.len() as i32)) as usize;
                 s = match options.get(k) {
-                    Some(&(r, a)) => {
+                    Some(m) => {
                         let mut t = s.clone();
-                        let e = match a {
-                            Act::Order(order) => Effect::Rebel {
-                                at: r,
-                                order,
-                                rolls: dice.rolls(),
-                            },
-                            Act::Posture(posture) => Effect::Posture { at: r, posture },
-                        };
-                        apply_effect(&mut t, &e).unwrap();
+                        apply_effect(&mut t, &m.effect(|| dice.rolls())).unwrap();
                         t
                     }
                     None => romans(&s),
@@ -356,21 +310,22 @@ mod solver {
     #[ignore]
     fn solve_beth_horon() {
         let start = beth_horon();
-        let any = solve(&start, |_, _, _| false);
+        let any = solve(&start, |_, _| false);
         println!("clean win: {}", show(&any));
         assert!(any.is_some(), "the scenario can be won cleanly");
         // A feint: anything loud before the last month.
-        let no_feint = solve(&start, |m, _, a| {
-            m < 3
+        let no_feint = solve(&start, |month, m| {
+            month < 3
                 && matches!(
-                    a,
-                    Act::Posture(Posture::Forage | Posture::Recruit) | Act::Order(Order::Storm)
+                    m,
+                    Move::Posture(_, Posture::Forage | Posture::Recruit)
+                        | Move::Order(_, Order::Storm)
                 )
         });
         println!("without a feint: {}", show(&no_feint));
         assert!(no_feint.is_none(), "it takes a feint");
-        let no_march = solve(&start, |_, _, a| {
-            matches!(a, Act::Order(Order::March { .. }))
+        let no_march = solve(&start, |_, m| {
+            matches!(m, Move::Order(_, Order::March { .. }))
         });
         println!("without a march: {}", show(&no_march));
         assert!(no_march.is_none(), "and moving bands into place");

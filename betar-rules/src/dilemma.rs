@@ -45,7 +45,7 @@ impl Dilemma {
     ];
 
     fn bit(self) -> u32 {
-        1 << Self::ALL.iter().position(|&d| d == self).expect("listed")
+        1 << self as u32
     }
 }
 
@@ -391,25 +391,18 @@ pub fn describe(deltas: &[Delta]) -> String {
     if deltas.is_empty() {
         return "Nothing changes".into();
     }
-    let sign = |n: i32| {
-        if n > 0 {
-            format!("+{n}")
-        } else {
-            n.to_string()
-        }
-    };
     deltas
         .iter()
         .map(|d| match *d {
-            Delta::Grain(n) => format!("{} grain", sign(n)),
-            Delta::Arms(n) => format!("{} weapons", sign(n)),
-            Delta::Silver(n) => format!("{} silver", sign(n)),
-            Delta::Legitimacy(n) => format!("{} legitimacy", sign(n)),
-            Delta::Fighters(n) => format!("{} fighters", sign(n)),
-            Delta::Support(n) => format!("{} support", sign(n)),
-            Delta::Noise(n) => format!("{} noise", sign(n)),
-            Delta::Exposure(n) => format!("{} exposure", sign(n)),
-            Delta::Tunnels(n) => format!("{} tunnels", sign(n)),
+            Delta::Grain(n) => format!("{n:+} grain"),
+            Delta::Arms(n) => format!("{n:+} weapons"),
+            Delta::Silver(n) => format!("{n:+} silver"),
+            Delta::Legitimacy(n) => format!("{n:+} legitimacy"),
+            Delta::Fighters(n) => format!("{n:+} fighters"),
+            Delta::Support(n) => format!("{n:+} support"),
+            Delta::Noise(n) => format!("{n:+} noise"),
+            Delta::Exposure(n) => format!("{n:+} exposure"),
+            Delta::Tunnels(n) => format!("{n:+} tunnels"),
             Delta::Air => "fresh air".into(),
         })
         .collect::<Vec<_>>()
@@ -417,24 +410,21 @@ pub fn describe(deltas: &[Delta]) -> String {
 }
 
 pub(crate) fn apply(s: &mut GameState, p: Pending, choice: &Choice) {
+    use crate::effect::{expose, hear};
     let r = p.at;
+    let add = |x: &mut i32, n: i32, max: i32| *x = (*x + n).clamp(0, max);
     for d in &choice.deltas {
         match *d {
-            Delta::Grain(n) => s.grain = (s.grain + n).max(0),
-            Delta::Arms(n) => s.arms = (s.arms + n).max(0),
-            Delta::Silver(n) => s.silver = (s.silver + n).max(0),
-            Delta::Legitimacy(n) => s.legitimacy = (s.legitimacy + n).max(0),
-            _ => {}
-        }
-        let reg = s.region_mut(r);
-        match *d {
-            Delta::Grain(_) | Delta::Arms(_) | Delta::Silver(_) | Delta::Legitimacy(_) => {}
-            Delta::Fighters(n) => reg.fighters = (reg.fighters + n).max(0),
-            Delta::Support(n) => reg.support = (reg.support + n).clamp(0, MAX_SUPPORT),
-            Delta::Noise(n) => reg.noise = (reg.noise + n).clamp(0, MAX_NOISE),
-            Delta::Exposure(n) => reg.exposure = (reg.exposure + n).clamp(0, MAX_EXPOSURE),
-            Delta::Tunnels(n) => reg.tunnels = (reg.tunnels + n).clamp(0, MAX_TUNNELS),
-            Delta::Air => reg.down = 0,
+            Delta::Grain(n) => add(&mut s.grain, n, i32::MAX),
+            Delta::Arms(n) => add(&mut s.arms, n, i32::MAX),
+            Delta::Silver(n) => add(&mut s.silver, n, i32::MAX),
+            Delta::Legitimacy(n) => add(&mut s.legitimacy, n, i32::MAX),
+            Delta::Fighters(n) => add(&mut s.region_mut(r).fighters, n, i32::MAX),
+            Delta::Support(n) => add(&mut s.region_mut(r).support, n, MAX_SUPPORT),
+            Delta::Tunnels(n) => add(&mut s.region_mut(r).tunnels, n, MAX_TUNNELS),
+            Delta::Noise(n) => hear(s, r, n),
+            Delta::Exposure(n) => expose(s, r, n),
+            Delta::Air => s.region_mut(r).down = 0,
         }
     }
     s.say(choice.told.clone());

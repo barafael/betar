@@ -100,6 +100,11 @@ impl RegionId {
         self.neighbors().any(|n| n == other)
     }
 
+    /// Here, or one road away.
+    pub fn near(self, other: RegionId) -> bool {
+        self == other || self.borders(other)
+    }
+
     /// The places rebels can march to: by road, or by hill track.
     pub fn paths(self) -> impl Iterator<Item = RegionId> {
         self.neighbors().chain(ends(&TRACKS, self))
@@ -121,15 +126,41 @@ impl RegionId {
 
     /// Road steps to another region.
     pub fn distance(self, to: RegionId) -> i32 {
-        let mut reached = vec![self];
-        let mut d = 0;
-        while !reached.contains(&to) {
-            d += 1;
-            let next: Vec<_> = reached.iter().flat_map(|r| r.neighbors()).collect();
-            reached.extend(next);
-            reached.sort();
-            reached.dedup();
-        }
-        d
+        DISTANCE[self.idx()][to.idx()]
     }
 }
+
+/// Road steps between every two regions, worked out once.
+const DISTANCE: [[i32; RegionId::COUNT]; RegionId::COUNT] = {
+    const FAR: i32 = i32::MAX / 2;
+    let mut d = [[FAR; RegionId::COUNT]; RegionId::COUNT];
+    let mut i = 0;
+    while i < RegionId::COUNT {
+        d[i][i] = 0;
+        i += 1;
+    }
+    let mut k = 0;
+    while k < ROADS.len() {
+        let (a, b) = (ROADS[k].0 as usize, ROADS[k].1 as usize);
+        d[a][b] = 1;
+        d[b][a] = 1;
+        k += 1;
+    }
+    // Floyd-Warshall.
+    let mut via = 0;
+    while via < RegionId::COUNT {
+        let mut a = 0;
+        while a < RegionId::COUNT {
+            let mut b = 0;
+            while b < RegionId::COUNT {
+                if d[a][via] + d[via][b] < d[a][b] {
+                    d[a][b] = d[a][via] + d[via][b];
+                }
+                b += 1;
+            }
+            a += 1;
+        }
+        via += 1;
+    }
+    d
+};

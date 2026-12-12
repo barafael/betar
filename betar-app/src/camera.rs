@@ -3,10 +3,11 @@
 //! WASD/arrows or left-drag pan, right-drag (or Q/E) turns, the wheel zooms.
 
 use crate::scene::HAZE;
-use crate::session::Session;
+use crate::session::{NewGame, Screen, Session};
 use crate::terrain;
 use betar_rules::RegionId;
 use bevy::{
+    ecs::system::SystemParam,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
     prelude::*,
     render::view::ColorGrading,
@@ -18,8 +19,25 @@ pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn)
-            .add_systems(Update, (steer, pick, jolt, wear));
+        app.add_systems(Startup, spawn).add_systems(
+            Update,
+            (steer, pick, wear, jolt.run_if(resource_changed::<Session>)),
+        );
+    }
+}
+
+/// The mouse, and whether it is over the interface rather than the map.
+#[derive(SystemParam)]
+struct Pointer<'w, 's> {
+    buttons: Res<'w, ButtonInput<MouseButton>>,
+    motion: Res<'w, AccumulatedMouseMotion>,
+    scroll: Res<'w, AccumulatedMouseScroll>,
+    egui: EguiContexts<'w, 's>,
+}
+
+impl Pointer<'_, '_> {
+    fn over_ui(&mut self) -> bool {
+        self.egui.ctx_mut().is_ok_and(|c| c.is_pointer_over_egui())
     }
 }
 
@@ -97,35 +115,36 @@ fn war(clashes: usize) -> f32 {
 fn wear(
     session: Res<Session>,
     time: Res<Time>,
+    mut new_game: MessageReader<NewGame>,
     mut grading: Single<&mut ColorGrading, With<View>>,
     mut shown: Local<f32>,
 ) {
-    let goal = war(session.state.clashes.len());
+    let goal = war(session.state().clashes.len());
+    // A new game starts fresh at once.
+    if new_game.read().count() > 0 {
+        *shown = goal;
+        **grading = grade(goal);
+    }
     if *shown == goal {
         return;
     }
     shown.smooth_nudge(&goal, 0.8, time.delta_secs());
-    // A new game starts fresh at once.
-    if goal < *shown || (goal - *shown).abs() < 0.001 {
+    if (goal - *shown).abs() < 0.001 {
         *shown = goal;
     }
     **grading = grade(*shown);
 }
 
-// Bevy systems take what they need as arguments.
-#[allow(clippy::too_many_arguments)]
 fn steer(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
-    buttons: Res<ButtonInput<MouseButton>>,
-    motion: Res<AccumulatedMouseMotion>,
-    scroll: Res<AccumulatedMouseScroll>,
-    mut egui: EguiContexts,
+    mut pointer: Pointer,
     cam: Single<(&mut View, &mut Transform, &mut DistanceFog)>,
     mut dragging: Local<bool>,
 ) {
     let (mut view, mut tf, mut fog) = cam.into_inner();
-    let over_ui = egui.ctx_mut().is_ok_and(|c| c.is_pointer_over_egui());
+    let over_ui = pointer.over_ui();
+    let (buttons, motion, scroll) = (&pointer.buttons, &pointer.motion, &pointer.scroll);
     let dt = time.delta_secs();
     if buttons.any_just_pressed([MouseButton::Left, MouseButton::Right]) {
         *dragging = !over_ui;
@@ -186,14 +205,20 @@ fn steer(
 }
 
 /// The ground shakes when the supply train is hit.
-fn jolt(session: Res<Session>, mut view: Single<&mut View>, mut last: Local<Option<i32>>) {
-    if !session.is_changed() {
-        return;
+fn jolt(
+    session: Res<Session>,
+    mut new_game: MessageReader<NewGame>,
+    mut view: Single<&mut View>,
+    mut last: Local<Option<i32>>,
+) {
+    if new_game.read().count() > 0 {
+        *last = None;
     }
-    let now = session.state.train().map(|t| t.strength);
+    let now = session.state().train().map(|t| t.strength);
     let hit = match (*last, now) {
         (Some(a), Some(b)) => b < a,
-        (Some(_), None) => session.state.goal != betar_rules::Goal::War,
+        // Gone: burned.
+        (Some(_), None) => true,
         _ => false,
     };
     if hit {
@@ -204,21 +229,19 @@ fn jolt(session: Res<Session>, mut view: Single<&mut View>, mut last: Local<Opti
 
 /// A click, as opposed to a drag, selects the region under the pointer.
 fn pick(
-    buttons: Res<ButtonInput<MouseButton>>,
+    mut pointer: Pointer,
     window: Single<&Window, With<PrimaryWindow>>,
     cam: Single<(&Camera, &GlobalTransform), With<View>>,
-    mut egui: EguiContexts,
-    mut session: ResMut<Session>,
+    mut screen: ResMut<Screen>,
     mut pressed_at: Local<Option<Vec2>>,
 ) {
     let Some(cursor) = window.cursor_position() else {
         return;
     };
-    if buttons.just_pressed(MouseButton::Left) {
-        let over_ui = egui.ctx_mut().is_ok_and(|c| c.is_pointer_over_egui());
-        *pressed_at = (!over_ui).then_some(cursor);
+    if pointer.buttons.just_pressed(MouseButton::Left) {
+        *pressed_at = (!pointer.over_ui()).then_some(cursor);
     }
-    if !buttons.just_released(MouseButton::Left)
+    if !pointer.buttons.just_released(MouseButton::Left)
         || pressed_at.take().is_none_or(|p| p.distance(cursor) > 6.0)
     {
         return;
@@ -235,7 +258,5 @@ fn pick(
             .into_iter()
             .find(|&r| terrain::region_pos(r).xz().distance(p.xz()) < 3.4)
     });
-    if session.selected != region {
-        session.selected = region;
-    }
+    screen.selected = region;
 }

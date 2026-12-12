@@ -1,7 +1,7 @@
 //! The land of Judea, squeezed: the Mediterranean in the west (-x), green
 //! plains, the hill country, and the desert falling to the Dead Sea in the east.
 
-use crate::lowpoly::{Lp, Rgb, hash};
+use crate::lowpoly::{Lp, Rgb, flat_mesh, hash};
 use betar_rules::{ROADS, RegionId, TRACKS};
 use bevy::tasks::ComputeTaskPool;
 use bevy::{platform::collections::HashMap, prelude::*};
@@ -11,6 +11,8 @@ const STEP: f32 = 0.4;
 /// How large buildings stand on the map.
 pub const BUILD: f32 = 0.8;
 pub const DEAD_SEA_LEVEL: f32 = -0.6;
+/// Still water: the lakes, and the Jordan that joins them.
+pub const CALM_WATER: Color = Color::srgba(0.30, 0.40, 0.40, 0.85);
 
 pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
@@ -601,11 +603,8 @@ pub fn jordan_mesh() -> Mesh {
             let x = mid.x + w * wide;
             // Over the Dead Sea's own water where they meet.
             pos.push([x, (jordan_level(z) - 0.02).max(DEAD_SEA_LEVEL + 0.06), z]);
-            colors.push(
-                Color::srgba(0.30, 0.40, 0.40, 0.85 * shown)
-                    .to_linear()
-                    .to_f32_array(),
-            );
+            let water = CALM_WATER.with_alpha(CALM_WATER.alpha() * shown);
+            colors.push(water.to_linear().to_f32_array());
             uvs.push([down, w]);
         }
     }
@@ -616,23 +615,37 @@ pub fn jordan_mesh() -> Mesh {
             idx.extend([a, a + row, a + 1, a + 1, a + row, a + row + 1]);
         }
     }
-    let normals = vec![[0.0, 1.0, 0.0]; pos.len()];
-    Mesh::new(
-        bevy::mesh::PrimitiveTopology::TriangleList,
-        bevy::asset::RenderAssetUsages::RENDER_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-    .with_inserted_indices(bevy::mesh::Indices::U32(idx))
+    flat_mesh(pos, idx)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
 }
 
-fn on_road(p: Vec2, roads: &[Vec<Vec2>]) -> bool {
-    roads
-        .iter()
-        .flatten()
-        .any(|q| q.distance_squared(p) < 0.45 * 0.45)
+/// How close to a road nothing grows.
+const VERGE: f32 = 0.45;
+
+/// The points of a road, and the box around them and their verges.
+struct Verge {
+    bounds: Rect,
+    points: Vec<Vec2>,
+}
+
+impl Verge {
+    fn new(points: Vec<Vec2>) -> Self {
+        let bounds = points
+            .iter()
+            .fold(Rect::EMPTY, |b, &p| b.union_point(p))
+            .inflate(VERGE);
+        Self { bounds, points }
+    }
+}
+
+fn on_road(p: Vec2, roads: &[Verge]) -> bool {
+    roads.iter().any(|r| {
+        r.bounds.contains(p)
+            && r.points
+                .iter()
+                .any(|q| q.distance_squared(p) < VERGE * VERGE)
+    })
 }
 
 /// Trees, bushes and rocks on a square of land.
@@ -653,7 +666,7 @@ pub fn scatter() -> Vec<Scatter> {
     let roads: Vec<_> = ROADS
         .iter()
         .chain(&TRACKS)
-        .map(|&(a, b)| road(a, b))
+        .map(|&(a, b)| Verge::new(road(a, b)))
         .collect();
     let villages = villages();
     for n in 0..115_000u32 {

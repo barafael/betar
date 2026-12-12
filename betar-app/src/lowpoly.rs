@@ -7,8 +7,46 @@ use bevy::{
     prelude::*,
 };
 use std::f32::consts::TAU;
+use std::sync::OnceLock;
 
 pub type Rgb = [f32; 3];
+
+/// A mesh of triangles lying flat, facing up, to which colors or uvs can be
+/// added.
+pub fn flat_mesh(positions: Vec<[f32; 3]>, indices: Vec<u32>) -> Mesh {
+    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+/// The most a blob may be subdivided.
+const MOST_DETAIL: u32 = 11;
+
+/// The points and triangles of a unit sphere subdivided `detail` times, made
+/// once for each.
+fn unit_sphere(detail: u32) -> &'static (Vec<Vec3>, Vec<u32>) {
+    static SPHERES: [OnceLock<(Vec<Vec3>, Vec<u32>)>; MOST_DETAIL as usize + 1] =
+        [const { OnceLock::new() }; MOST_DETAIL as usize + 1];
+    SPHERES[detail as usize].get_or_init(|| {
+        let ico = Sphere::new(1.0)
+            .mesh()
+            .ico(detail)
+            .expect("few subdivisions");
+        let points = match ico.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => {
+                v.iter().map(|&p| Vec3::from(p).normalize()).collect()
+            }
+            _ => vec![],
+        };
+        let idx = ico.indices().expect("indexed").iter().map(|i| i as u32);
+        (points, idx.collect())
+    })
+}
 
 /// A cheap repeatable pseudo-random number in 0..1.
 pub fn hash(n: u32) -> f32 {
@@ -53,7 +91,7 @@ impl Default for Lp {
             tint: ([0.0; 3], [0.0; 3]),
             grain: 0.07,
             coarse: false,
-            most_detail: 11,
+            most_detail: MOST_DETAIL,
             solids: 0,
             sway: Vec3::ZERO,
         }
@@ -336,15 +374,7 @@ impl Lp {
             _ => 11,
         }
         .min(self.most_detail);
-        let ico = Sphere::new(1.0)
-            .mesh()
-            .ico(detail)
-            .expect("few subdivisions");
-        let Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) =
-            ico.attribute(Mesh::ATTRIBUTE_POSITION)
-        else {
-            return;
-        };
+        let (points, idx) = unit_sphere(detail);
         let h = |k: u32| hash(seed.wrapping_mul(13).wrapping_add(k)) * TAU;
         let surface = |d: Vec3| {
             let d = d.normalize();
@@ -356,8 +386,7 @@ impl Lp {
             d * r * round * (1.0 + lumps)
         };
         let first = self.pos.len() as u32;
-        for &p in v {
-            let d = Vec3::from(p).normalize();
+        for &d in points {
             let (s, t) = d.any_orthonormal_pair();
             const E: f32 = 0.02;
             let n = (surface(d + s * E) - surface(d - s * E))
@@ -365,26 +394,15 @@ impl Lp {
             let n = if n.dot(d) < 0.0 { -n } else { n };
             self.vert(c + surface(d), n.normalize_or(d), color);
         }
-        let idx: Vec<u32> = ico
-            .indices()
-            .expect("indexed")
-            .iter()
-            .map(|i| i as u32)
-            .collect();
         for t in idx.chunks(3) {
             self.face(first + t[0], first + t[1], first + t[2]);
         }
     }
 
     pub fn build(self) -> Mesh {
-        Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::RENDER_WORLD,
-        )
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.nor)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col)
-        .with_inserted_indices(Indices::U32(self.idx))
+        flat_mesh(self.pos, self.idx)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.nor)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col)
     }
 }
 

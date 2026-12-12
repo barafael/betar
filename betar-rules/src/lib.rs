@@ -13,7 +13,10 @@ mod state;
 mod tests;
 
 pub use dice::{Dice, Roll};
-pub use effect::{Effect, Order, RuleError, apply_effect, find_chance, preview, reinforcements};
+pub use effect::{
+    Effect, Order, RuleError, apply_effect, find_chance, news, posture_idle, posture_preview,
+    preview, reinforcements,
+};
 pub use map::{ROADS, RegionId, TRACKS};
 pub use rome::{Intent, Why};
 pub mod scenario;

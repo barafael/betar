@@ -14,15 +14,18 @@ pub const STORMABLE: i32 = 3;
 pub const STARVING: i32 = 2;
 /// Silver it takes to strike coins.
 pub const MINT_COST: i32 = 2;
+/// Legitimacy from striking coins.
+pub const MINT_GAIN: i32 = 3;
+/// Legitimacy a raised banner brings, and costs when it comes down.
+pub const BANNER: i32 = 2;
+/// Legitimacy from wiping out a column.
+pub const TRIUMPH: i32 = 2;
 /// Roman bands killed in an ambush for each point of legitimacy.
 pub const GLORY: i32 = 3;
 /// How loud a place can get: smoke, fires and talk the Romans hear of.
 pub const MAX_NOISE: i32 = 3;
 /// The most that stale air in the tunnels adds to the chance of being found.
 pub const MAX_STALE: i32 = 20;
-/// How much harder bands lying in wait on a road strike than an ambush from
-/// hiding: the column is caught strung out on the march.
-pub const TRAP_EDGE: f32 = 1.0;
 /// The month Julius Severus takes command, with two great columns.
 pub const SEVERUS: u32 = 9;
 /// The strength of each of his columns.
@@ -87,6 +90,16 @@ impl Posture {
         }
     }
 
+    /// What the bands are doing, as a label says it.
+    pub fn doing(self) -> &'static str {
+        match self {
+            Self::LieLow => "lying low",
+            Self::Dig => "digging",
+            Self::Forage => "foraging",
+            Self::Recruit => "recruiting",
+        }
+    }
+
     /// How loud it is each month.
     pub fn noise(self) -> i32 {
         match self {
@@ -105,6 +118,11 @@ impl Region {
     /// So exposed that even a column fresh from the road can attack at once.
     pub fn in_plain_sight(&self) -> bool {
         self.exposure >= 4
+    }
+
+    /// How much the stale air in the tunnels adds to the chance of being found.
+    pub fn stale(&self) -> i32 {
+        (self.down * 5).min(MAX_STALE)
     }
 
     pub fn holder(&self) -> Holder {
@@ -140,6 +158,20 @@ pub struct Column {
     pub done: bool,
     #[serde(default)]
     pub kind: Kind,
+}
+
+impl Column {
+    /// A column fresh for the month.
+    pub fn new(id: u32, kind: Kind, strength: i32, at: RegionId) -> Self {
+        Self {
+            id: ColumnId(id),
+            strength,
+            at,
+            moved: false,
+            done: false,
+            kind,
+        }
+    }
 }
 
 /// What a column is.
@@ -238,7 +270,7 @@ impl Default for GameState {
             posture: Posture::LieLow,
             trap: None,
         };
-        let mut s = Self {
+        Self {
             regions: [
                 region(0, 1, 12, 0),
                 region(4, 4, 4, 1),
@@ -248,14 +280,7 @@ impl Default for GameState {
                 region(2, 3, 3, 0),
                 region(0, 2, 2, 0),
             ],
-            columns: vec![Column {
-                id: ColumnId(0),
-                strength: 8,
-                at: RegionId::Jerusalem,
-                moved: false,
-                done: false,
-                kind: Kind::Legion,
-            }],
+            columns: vec![Column::new(0, Kind::Legion, 8, RegionId::Jerusalem)],
             grain: 8,
             arms: 5,
             legitimacy: 0,
@@ -273,9 +298,7 @@ impl Default for GameState {
             dilemma: None,
             dilemmas_seen: 0,
             next_column: 1,
-        };
-        crate::dilemma::draw(&mut s);
-        s
+        }
     }
 }
 
@@ -284,12 +307,67 @@ impl GameState {
     pub fn new(seed: u64) -> Self {
         let mut s = Self {
             seed,
-            dilemma: None,
-            dilemmas_seen: 0,
             ..Self::default()
         };
         crate::dilemma::draw(&mut s);
         s
+    }
+
+    /// The same game without its chronicle, to play on in thought.
+    pub(crate) fn without_history(&self) -> Self {
+        // Spelled out, so that a new field cannot be forgotten here.
+        let Self {
+            regions,
+            columns,
+            grain,
+            arms,
+            legitimacy,
+            month,
+            orders,
+            phase,
+            outcome,
+            roman_losses,
+            rebel_losses,
+            log: _,
+            clashes: _,
+            silver,
+            seed,
+            goal,
+            dilemma,
+            dilemmas_seen,
+            next_column,
+        } = self;
+        Self {
+            regions: regions.clone(),
+            columns: columns.clone(),
+            grain: *grain,
+            arms: *arms,
+            legitimacy: *legitimacy,
+            month: *month,
+            orders: *orders,
+            phase: *phase,
+            outcome: *outcome,
+            roman_losses: *roman_losses,
+            rebel_losses: *rebel_losses,
+            log: vec![],
+            clashes: vec![],
+            silver: *silver,
+            seed: *seed,
+            goal: *goal,
+            dilemma: *dilemma,
+            dilemmas_seen: *dilemmas_seen,
+            next_column: *next_column,
+        }
+    }
+
+    /// The rebels are giving their orders.
+    pub fn planning(&self) -> bool {
+        self.phase == Phase::Rebels && self.outcome.is_none()
+    }
+
+    /// The Roman columns are on the move.
+    pub fn romans_moving(&self) -> bool {
+        self.phase == Phase::Romans && self.outcome.is_none()
     }
 
     pub fn region(&self, r: RegionId) -> &Region {
@@ -328,35 +406,42 @@ impl GameState {
         self.free().map(RegionId::prestige).sum()
     }
 
+    /// A legion stands at `at`.
+    pub(crate) fn guarded(&self, at: RegionId) -> bool {
+        self.columns
+            .iter()
+            .any(|c| c.kind == Kind::Legion && c.at == at)
+    }
+
+    /// A legion stands at `at` or one road away, close enough to come at once.
+    pub(crate) fn within_call(&self, at: RegionId) -> bool {
+        self.columns
+            .iter()
+            .any(|c| c.kind == Kind::Legion && c.at.near(at))
+    }
+
+    /// The columns an ambush out of `r` could reach, walls or not.
+    pub(crate) fn in_reach(&self, r: RegionId) -> impl Iterator<Item = &Column> {
+        self.columns.iter().filter(move |c| c.at.near(r))
+    }
+
     /// The strongest column in or next to a region, unless it is safe behind
     /// the walls of a garrisoned place, or a train with a legion to cover it.
     pub fn ambush_target(&self, r: RegionId) -> Option<&Column> {
-        let covered = |c: &Column| {
-            c.kind == Kind::Train
-                && self
-                    .columns
-                    .iter()
-                    .any(|e| e.kind == Kind::Legion && e.at == c.at)
-        };
-        self.columns
-            .iter()
-            .filter(|c| c.at == r || c.at.borders(r))
-            .filter(|c| self.region(c.at).garrison == 0 && !covered(c))
+        self.in_reach(r)
+            .filter(|c| self.region(c.at).garrison == 0)
+            .filter(|c| c.kind != Kind::Train || !self.guarded(c.at))
             .max_by_key(|c| (c.strength, std::cmp::Reverse(c.id.0)))
     }
 
     /// Loss ranges for bands lying in wait at `r` for a column on the road:
-    /// as from hiding, and surer still.
+    /// as from hiding, however seen they are.
     pub fn trap_odds(&self, r: RegionId, strength: i32) -> Odds {
-        let mut hidden = self.clone();
-        hidden.region_mut(r).exposure = 0;
-        let reg = hidden.region(r);
-        let fighters = (reg.fighters as f32 * TRAP_EDGE).round() as i32;
-        hidden.region_mut(r).fighters = fighters;
-        let mut o = hidden.odds(r, strength, false);
-        let f = self.region(r).fighters;
-        o.rebels = (o.rebels.0.min(f), o.rebels.1.min(f));
-        o
+        let hidden = Region {
+            exposure: 0,
+            ..self.region(r).clone()
+        };
+        Odds::of(&hidden, r, strength, false)
     }
 
     pub fn recruits(&self, r: RegionId) -> i32 {
@@ -365,27 +450,7 @@ impl GameState {
 
     /// Loss ranges for a rebel attack out of `r`.
     pub fn odds(&self, r: RegionId, defenders: i32, walls: bool) -> Odds {
-        let reg = self.region(r);
-        let hidden = reg.hidden();
-        let surprise = if !hidden {
-            0.9
-        } else if r.is_pass() && reg.tunnels >= 2 {
-            2.0
-        } else {
-            1.5
-        };
-        let attack = reg.fighters as f32 * surprise;
-        let bite =
-            defenders as f32 * if hidden { 0.6 } else { 1.0 } * if walls { 1.6 } else { 1.0 };
-        let cap = |x: f32, max: i32| (x.round() as i32).min(max);
-        let kills = |x: f32| cap(x, defenders).max(1);
-        Odds {
-            romans: (kills(attack * 0.3), kills(attack * 0.55)),
-            rebels: (
-                cap(bite * 0.15, reg.fighters),
-                cap(bite * 0.4, reg.fighters),
-            ),
-        }
+        Odds::of(self.region(r), r, defenders, walls)
     }
 
     /// Rome's dice for this month, fixed by the game's seed, so that what
@@ -394,7 +459,7 @@ impl GameState {
         let what = match what {
             Omen::Search(r) => 100 + r.idx() as u64,
             Omen::Patrol(c) => 1_000 + u64::from(c.0),
-            Omen::Battle(c, k) => 100_000 + u64::from(c.0) * 8 + k,
+            Omen::Battle(c, k) => 100_001 + u64::from(c.0) * 8 + k,
             Omen::Dilemma => 200,
         };
         let mut h =
@@ -403,11 +468,6 @@ impl GameState {
         h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         crate::Roll::from_hash(h ^ (h >> 31))
-    }
-
-    /// How much the stale air in the tunnels adds to the chance of being found.
-    pub fn stale(&self, r: RegionId) -> i32 {
-        (self.region(r).down * 5).min(MAX_STALE)
     }
 
     /// Severus is in command: Rome searches patiently and closes in.
@@ -482,6 +542,30 @@ pub struct Odds {
 }
 
 impl Odds {
+    /// Loss ranges for an attack by the bands of `reg`, at `r`.
+    fn of(reg: &Region, r: RegionId, defenders: i32, walls: bool) -> Self {
+        let hidden = reg.hidden();
+        let surprise = if !hidden {
+            0.9
+        } else if r.is_pass() && reg.tunnels >= 2 {
+            2.0
+        } else {
+            1.5
+        };
+        let attack = reg.fighters as f32 * surprise;
+        let bite =
+            defenders as f32 * if hidden { 0.6 } else { 1.0 } * if walls { 1.6 } else { 1.0 };
+        let cap = |x: f32, max: i32| (x.round() as i32).min(max);
+        let kills = |x: f32| cap(x, defenders).max(1);
+        Odds {
+            romans: (kills(attack * 0.3), kills(attack * 0.55)),
+            rebels: (
+                cap(bite * 0.15, reg.fighters),
+                cap(bite * 0.4, reg.fighters),
+            ),
+        }
+    }
+
     /// The result of an attack from hiding, which leaves nothing to chance:
     /// the middle of the Roman losses, the least of the rebels'.
     pub fn sure(&self) -> (i32, i32) {
