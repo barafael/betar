@@ -1123,3 +1123,59 @@ Gather all bands at Betar, slip up the hill track while a raid at Ein Gedi
 draws the legion off, and strike when the train is alone in the pass. With
 only 2 of the Shephelah's 4 brought along, the sure ambush kills 5 of the
 train's 6, and the last wagon limps through to Jerusalem.
+
+---
+
+# Part IV — Fewer clicks: postures, traps, and one dilemma a month
+
+A campaign asked for 54 orders, most of them housekeeping (§2.3.1). Three
+changes turn the clicking into decisions.
+
+## 18. What changed
+
+1. **Standing postures.** Dig, Recruit and Requisition are no longer orders.
+   Each place with bands keeps a posture until it is changed: *lie low*
+   (exposure falls by 1 more), *dig* (+1 tunnel), *forage* (grain, -1
+   support, noise 2) or *recruit* (up to 3 bands for weapons, -1 support, +1
+   exposure, noise 2). Setting one costs nothing. It works as the month passes
+   to Rome, so the forecast arrows answer at once, and it rests in a month an
+   order was given there: bands busy fighting do not farm. Recruiting and
+   foraging draw on the same goodwill, so neither can run for ever. Quiet
+   months take no clicks at all.
+2. **Two orders a month**, down from three: what filled the third slot now
+   runs by itself. The orders left are the deliberate acts: go to ground,
+   ambush, lie in wait, storm, mint, march.
+3. **Traps.** *Lie in wait on the road to X* is quiet when laid. The first
+   column to walk that road in the Roman phase is struck as from hiding, with
+   the sure result, even one bound for a walled town, and before it can search
+   the place. If none comes, the order is spent. The forecast is exact, so a
+   trap is a plan, not a gamble: the map shows it as a blue band, and a
+   column foretold to walk into it as red chevrons inside the blue. A train
+   with a legion at or next to where it goes is left alone, so the Beth Horon
+   puzzle still needs its feint. A first version struck a quarter harder
+   still; that carried the whole war, and was dropped.
+4. **One dilemma a month**, from the sources (`dilemma.rs`): the men of
+   Tekoa and the grain of Ein Gedi from the letters, the four species for
+   Sukkot, Akiva's "star from Jacob", Dio's flawed blades and fortified
+   heights, refugees, a deserter, diaspora silver, informers under Severus.
+   Each has two or three answers with plain costs; the month cannot end until
+   one is chosen. The scenario has none.
+
+## 19. Where the targets landed
+
+With free postures the game got much easier for every player, so `TARGET`
+rose from 56 to 86.
+
+| Measure | Part III | Target | Now |
+| --- | --- | --- | --- |
+| Strong bot (10 playouts) wins | ~94%, month 14.3 | 85–99%, month ≥ 13 | 90%, month 13.7 |
+| Middle bot (1 playout) wins | ~26% | 10–40% | 38%, month 16.2 |
+| Careful bot | 0%, ~5% crushed | ≤ 10%, sometimes crushed | 0%, 45% crushed |
+| Ambush + trap share (strong) | ~15% | ≥ 12% | 44% (trap 33%) |
+| Storm share (strong) | ~12% | ≤ 16% | 10% |
+| Orders redirect a column (strong) | ~44% | ≥ 30% | 34% |
+
+The redirect band was lowered from 38%: postures keep up their noise from
+month to month, so Rome is already drawn before the month begins, and orders
+within a month turn it less often. The careful bot is crushed often now; it
+sets postures by rules of thumb and walks into the noise it makes.

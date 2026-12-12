@@ -10,6 +10,7 @@ use crate::state::*;
 /// section 13.
 pub fn beth_horon() -> GameState {
     let mut s = GameState::new(66);
+    s.dilemma = None;
     s.goal = Goal::Train {
         route: [Caesarea, Caesarea, BethHoron, Jerusalem],
         meet: [Jerusalem, Jerusalem, BethHoron, Jerusalem],
@@ -61,15 +62,20 @@ pub fn beth_horon() -> GameState {
     s
 }
 
-/// The intended solution, in four orders: gather at Betar, slip up the hill
-/// track while a raid in the Shephelah draws the legion off, and strike the
-/// train when it is alone in the pass.
+/// The intended solution, in three orders and a posture: gather at Betar,
+/// slip up the hill track while foraging at Ein Gedi draws the legion off, and
+/// strike the train when it is alone in the pass.
 #[test]
 fn beth_horon_has_a_clean_line() {
     use crate::{Effect, Order, Roll, apply_effect, rome};
     let mut s = beth_horon();
-    let months: [&[(RegionId, Order)]; 3] = [
-        &[(
+    let order = |at, order| Effect::Rebel {
+        at,
+        order,
+        rolls: [Roll::new(50); 2],
+    };
+    let months: [&[Effect]; 3] = [
+        &[order(
             Shephelah,
             Order::March {
                 to: Betar,
@@ -77,25 +83,23 @@ fn beth_horon_has_a_clean_line() {
             },
         )],
         &[
-            (
+            order(
                 Betar,
                 Order::March {
                     to: BethHoron,
                     count: 10,
                 },
             ),
-            (EinGedi, Order::Requisition),
+            Effect::Posture {
+                at: EinGedi,
+                posture: Posture::Forage,
+            },
         ],
-        &[(BethHoron, Order::Ambush)],
+        &[order(BethHoron, Order::Ambush)],
     ];
-    for orders in months {
-        for &(at, order) in orders {
-            let e = Effect::Rebel {
-                at,
-                order,
-                rolls: [Roll::new(50); 2],
-            };
-            apply_effect(&mut s, &e).unwrap();
+    for effects in months {
+        for e in effects {
+            apply_effect(&mut s, e).unwrap();
         }
         if s.outcome.is_some() {
             break;
@@ -124,9 +128,16 @@ mod solver {
     use std::collections::{HashMap, HashSet};
     use std::hash::{DefaultHasher, Hash, Hasher};
 
-    /// Orders ruled out of a search: month, place, order.
-    type Ban = fn(u32, RegionId, Order) -> bool;
-    type Path = Vec<(u32, RegionId, Order)>;
+    /// What the rebels can do in a place: an order, or a posture.
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Act {
+        Order(Order),
+        Posture(Posture),
+    }
+
+    /// Acts ruled out of a search: month, place, act.
+    type Ban = fn(u32, RegionId, Act) -> bool;
+    type Path = Vec<(u32, RegionId, Act)>;
 
     /// Open attacks go as badly as they can: Romans lose least, rebels most.
     /// Ambushes from hiding have sure results anyway.
@@ -138,6 +149,7 @@ mod solver {
         for r in &s.regions {
             (r.fighters, r.exposure, r.tunnels, r.support, r.garrison).hash(&mut h);
             (r.acted, r.noise, r.down, r.free, r.cut).hash(&mut h);
+            (r.posture, r.trap).hash(&mut h);
         }
         (
             &s.columns,
@@ -151,19 +163,22 @@ mod solver {
         h.finish()
     }
 
-    fn orders(s: &GameState, ban: Ban) -> Vec<(RegionId, Order)> {
+    fn orders(s: &GameState, ban: Ban) -> Vec<(RegionId, Act)> {
         let mut all = vec![];
         for r in RegionId::ALL {
             let f = s.region(r).fighters;
-            let simple = [
-                Order::Hide,
-                Order::Dig,
-                Order::Recruit,
-                Order::Requisition,
-                Order::Ambush,
-                Order::Storm,
-                Order::Proclaim,
-            ];
+            if f > 0 {
+                for p in Posture::ALL {
+                    if p != s.region(r).posture && !ban(s.month, r, Act::Posture(p)) {
+                        all.push((r, Act::Posture(p)));
+                    }
+                }
+            }
+            if s.orders == 0 {
+                continue;
+            }
+            let simple = [Order::Hide, Order::Ambush, Order::Storm, Order::Proclaim];
+            let traps = r.neighbors().map(|road| Order::Trap { road });
             let marches = r.paths().flat_map(|to| {
                 let mut counts = vec![2, 4, f];
                 counts.retain(|&c| (1..=f).contains(&c));
@@ -172,21 +187,25 @@ mod solver {
                     .into_iter()
                     .map(move |count| Order::March { to, count })
             });
-            for o in simple.into_iter().chain(marches) {
-                if !ban(s.month, r, o) && preview(s, r, o).is_ok() && !all.contains(&(r, o)) {
-                    all.push((r, o));
+            for o in simple.into_iter().chain(traps).chain(marches) {
+                let a = Act::Order(o);
+                if !ban(s.month, r, a) && preview(s, r, o).is_ok() && !all.contains(&(r, a)) {
+                    all.push((r, a));
                 }
             }
         }
         all
     }
 
-    fn give(s: &GameState, at: RegionId, order: Order) -> GameState {
+    fn give(s: &GameState, at: RegionId, act: Act) -> GameState {
         let mut t = s.clone();
-        let e = Effect::Rebel {
-            at,
-            order,
-            rolls: DICE,
+        let e = match act {
+            Act::Order(order) => Effect::Rebel {
+                at,
+                order,
+                rolls: DICE,
+            },
+            Act::Posture(posture) => Effect::Posture { at, posture },
         };
         apply_effect(&mut t, &e).expect("legal order");
         t.log.clear();
@@ -216,7 +235,7 @@ mod solver {
         if clean(s) {
             return true;
         }
-        if s.outcome.is_some() || s.orders == 0 {
+        if s.outcome.is_some() {
             return false;
         }
         let Some(train) = s.train().map(|t| t.at) else {
@@ -224,10 +243,10 @@ mod solver {
         };
         let near = |r: RegionId| r == train || r.borders(train);
         for (r, o) in orders(s, ban) {
+            // Postures only work as the month passes, too late for the last.
             let useful = match o {
-                Order::Ambush => true,
-                Order::March { to, .. } => near(to) && !s.region(to).acted,
-                Order::Recruit | Order::Dig => near(r),
+                Act::Order(Order::Ambush) => true,
+                Act::Order(Order::March { to, .. }) => near(to) && !s.region(to).acted,
                 _ => false,
             };
             if useful {
@@ -258,14 +277,12 @@ mod solver {
                 if s.outcome.is_some() {
                     continue;
                 }
-                if s.orders > 0 {
-                    for (r, o) in orders(&s, ban) {
-                        let t = give(&s, r, o);
-                        if seen.insert(key(&t)) {
-                            let mut p = path.clone();
-                            p.push((m, r, o));
-                            stack.push((t, p));
-                        }
+                for (r, o) in orders(&s, ban) {
+                    let t = give(&s, r, o);
+                    if seen.insert(key(&t)) {
+                        let mut p = path.clone();
+                        p.push((m, r, o));
+                        stack.push((t, p));
                     }
                 }
                 let t = romans(&s);
@@ -310,26 +327,21 @@ mod solver {
         for _ in 0..games {
             let mut s = beth_horon();
             while s.outcome.is_none() {
-                let options = if s.orders > 0 {
-                    orders(&s, |_, _, _| false)
-                } else {
-                    vec![]
-                };
+                let options = orders(&s, |_, _, _| false);
                 // Ending the month early is one choice among the orders.
                 let k = dice.roll().within((0, options.len() as i32)) as usize;
                 s = match options.get(k) {
-                    Some(&(r, o)) => {
+                    Some(&(r, a)) => {
                         let mut t = s.clone();
-                        let rolls = dice.rolls();
-                        apply_effect(
-                            &mut t,
-                            &Effect::Rebel {
+                        let e = match a {
+                            Act::Order(order) => Effect::Rebel {
                                 at: r,
-                                order: o,
-                                rolls,
+                                order,
+                                rolls: dice.rolls(),
                             },
-                        )
-                        .unwrap();
+                            Act::Posture(posture) => Effect::Posture { at: r, posture },
+                        };
+                        apply_effect(&mut t, &e).unwrap();
                         t
                     }
                     None => romans(&s),
@@ -348,12 +360,18 @@ mod solver {
         println!("clean win: {}", show(&any));
         assert!(any.is_some(), "the scenario can be won cleanly");
         // A feint: anything loud before the last month.
-        let no_feint = solve(&start, |m, _, o| {
-            m < 3 && matches!(o, Order::Requisition | Order::Recruit | Order::Storm)
+        let no_feint = solve(&start, |m, _, a| {
+            m < 3
+                && matches!(
+                    a,
+                    Act::Posture(Posture::Forage | Posture::Recruit) | Act::Order(Order::Storm)
+                )
         });
         println!("without a feint: {}", show(&no_feint));
         assert!(no_feint.is_none(), "it takes a feint");
-        let no_march = solve(&start, |_, _, o| matches!(o, Order::March { .. }));
+        let no_march = solve(&start, |_, _, a| {
+            matches!(a, Act::Order(Order::March { .. }))
+        });
         println!("without a march: {}", show(&no_march));
         assert!(no_march.is_none(), "and moving bands into place");
         let luck = random(100_000);

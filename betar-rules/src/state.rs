@@ -2,9 +2,9 @@ use crate::map::RegionId;
 use serde::{Deserialize, Serialize};
 
 pub const MONTHS: u32 = 18;
-pub const ORDERS: i32 = 3;
+pub const ORDERS: i32 = 2;
 /// Legitimacy at which the rebel state is established.
-pub const TARGET: i32 = 56;
+pub const TARGET: i32 = 86;
 pub const MAX_EXPOSURE: i32 = 5;
 pub const MAX_TUNNELS: i32 = 3;
 pub const MAX_SUPPORT: i32 = 5;
@@ -20,6 +20,9 @@ pub const GLORY: i32 = 3;
 pub const MAX_NOISE: i32 = 3;
 /// The most that stale air in the tunnels adds to the chance of being found.
 pub const MAX_STALE: i32 = 20;
+/// How much harder bands lying in wait on a road strike than an ambush from
+/// hiding: the column is caught strung out on the march.
+pub const TRAP_EDGE: f32 = 1.0;
 /// The month Julius Severus takes command, with two great columns.
 pub const SEVERUS: u32 = 9;
 /// The strength of each of his columns.
@@ -47,6 +50,50 @@ pub struct Region {
     pub noise: i32,
     /// Months the bands here have stayed down in the tunnels.
     pub down: i32,
+    /// What the bands here do month after month, unless given an order.
+    #[serde(default)]
+    pub posture: Posture,
+    /// The road on which the bands here lie in wait this month, by where it
+    /// leads.
+    #[serde(default)]
+    pub trap: Option<RegionId>,
+}
+
+/// The standing work of the bands in a place. It goes on each month, as the
+/// month passes to the Romans, wherever no order was given.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
+pub enum Posture {
+    /// Keep still: exposure falls faster.
+    #[default]
+    LieLow,
+    /// Deepen the tunnels.
+    Dig,
+    /// Take grain from the villages, at the cost of their goodwill.
+    Forage,
+    /// Arm the young men who will come, with weapons taken from Rome. Each
+    /// month takes sons from the villages, and some of their goodwill.
+    Recruit,
+}
+
+impl Posture {
+    pub const ALL: [Self; 4] = [Self::LieLow, Self::Dig, Self::Forage, Self::Recruit];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::LieLow => "Lie low",
+            Self::Dig => "Dig",
+            Self::Forage => "Forage",
+            Self::Recruit => "Recruit",
+        }
+    }
+
+    /// How loud it is each month.
+    pub fn noise(self) -> i32 {
+        match self {
+            Self::Forage | Self::Recruit => 2,
+            _ => 0,
+        }
+    }
 }
 
 impl Region {
@@ -165,6 +212,12 @@ pub struct GameState {
     pub seed: u64,
     #[serde(default)]
     pub goal: Goal,
+    /// This month's hard choice, until it is made.
+    #[serde(default)]
+    pub dilemma: Option<crate::dilemma::Pending>,
+    /// Which dilemmas have come, as bits of `Dilemma::ALL`.
+    #[serde(default)]
+    pub dilemmas_seen: u32,
     pub(crate) next_column: u32,
 }
 
@@ -182,8 +235,10 @@ impl Default for GameState {
             minted: false,
             noise: 0,
             down: 0,
+            posture: Posture::LieLow,
+            trap: None,
         };
-        Self {
+        let mut s = Self {
             regions: [
                 region(0, 1, 12, 0),
                 region(4, 4, 4, 1),
@@ -215,18 +270,26 @@ impl Default for GameState {
             seed: 1,
             silver: 0,
             goal: Goal::War,
+            dilemma: None,
+            dilemmas_seen: 0,
             next_column: 1,
-        }
+        };
+        crate::dilemma::draw(&mut s);
+        s
     }
 }
 
 impl GameState {
     /// A new war, whose omens come from `seed`.
     pub fn new(seed: u64) -> Self {
-        Self {
+        let mut s = Self {
             seed,
+            dilemma: None,
+            dilemmas_seen: 0,
             ..Self::default()
-        }
+        };
+        crate::dilemma::draw(&mut s);
+        s
     }
 
     pub fn region(&self, r: RegionId) -> &Region {
@@ -282,6 +345,20 @@ impl GameState {
             .max_by_key(|c| (c.strength, std::cmp::Reverse(c.id.0)))
     }
 
+    /// Loss ranges for bands lying in wait at `r` for a column on the road:
+    /// as from hiding, and surer still.
+    pub fn trap_odds(&self, r: RegionId, strength: i32) -> Odds {
+        let mut hidden = self.clone();
+        hidden.region_mut(r).exposure = 0;
+        let reg = hidden.region(r);
+        let fighters = (reg.fighters as f32 * TRAP_EDGE).round() as i32;
+        hidden.region_mut(r).fighters = fighters;
+        let mut o = hidden.odds(r, strength, false);
+        let f = self.region(r).fighters;
+        o.rebels = (o.rebels.0.min(f), o.rebels.1.min(f));
+        o
+    }
+
     pub fn recruits(&self, r: RegionId) -> i32 {
         self.region(r).support.min(3).min(self.arms)
     }
@@ -318,6 +395,7 @@ impl GameState {
             Omen::Search(r) => 100 + r.idx() as u64,
             Omen::Patrol(c) => 1_000 + u64::from(c.0),
             Omen::Battle(c, k) => 100_000 + u64::from(c.0) * 8 + k,
+            Omen::Dilemma => 200,
         };
         let mut h =
             self.seed ^ (u64::from(self.month) << 40) ^ what.wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -393,6 +471,8 @@ pub enum Omen {
     Patrol(ColumnId),
     /// The losses when a column attacks.
     Battle(ColumnId, u64),
+    /// Which dilemma the month brings.
+    Dilemma,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

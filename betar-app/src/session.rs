@@ -2,7 +2,7 @@
 //! also records the effect; a network layer would hook in there.
 
 use betar_rules::{
-    Dice, Effect, GameState, Goal, Order, Phase, RegionId, apply_effect, rome, scenario,
+    Dice, Effect, GameState, Goal, Order, Phase, Posture, RegionId, apply_effect, rome, scenario,
 };
 use bevy::prelude::*;
 
@@ -20,6 +20,8 @@ pub struct Session {
     pub record: Vec<Effect>,
     pub selected: Option<RegionId>,
     pub show_help: bool,
+    /// The month's dilemma is set aside to look at the map first.
+    pub dilemma_aside: bool,
     dice: Dice,
 }
 
@@ -44,6 +46,7 @@ impl Session {
             record: vec![],
             selected: None,
             show_help: true,
+            dilemma_aside: false,
             dice: Dice::new(seed),
         }
     }
@@ -81,10 +84,26 @@ impl Session {
         self.submit(Effect::Rebel { at, order, rolls });
     }
 
+    pub fn posture(&mut self, at: RegionId, posture: Posture) {
+        self.submit(Effect::Posture { at, posture });
+    }
+
+    pub fn answer(&mut self, choice: u8) {
+        self.submit(Effect::Answer { choice });
+        self.dilemma_aside = false;
+    }
+
+    /// Ends the month, unless its dilemma is still open: then it is brought
+    /// back up.
     pub fn end_month(&mut self) {
-        if self.state.phase == Phase::Rebels && self.state.outcome.is_none() {
-            self.submit(Effect::EndRebelPhase);
+        if self.state.phase != Phase::Rebels || self.state.outcome.is_some() {
+            return;
         }
+        if self.state.dilemma.is_some() {
+            self.dilemma_aside = false;
+            return;
+        }
+        self.submit(Effect::EndRebelPhase);
     }
 
     /// Rome's next move. Ending the phase waits while `marching`; returns

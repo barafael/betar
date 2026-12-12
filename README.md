@@ -25,4 +25,4 @@ Two slower tests, run in release mode: `skill` measures a lookahead player that 
 
     cargo test --release -p betar-rules -- --ignored --nocapture
 
-For a look without playing: `betar --shot out.png [--months 3] [--select Betar] [--scenario beth-horon]`.
+For a look without playing: `betar --shot out.png [--months 3] [--select Betar] [--scenario beth-horon] [--trap] [--dilemma]`. `--trap` lies in wait on a road a column is foretold to walk; `--dilemma` leaves the month's dilemma open over the map.

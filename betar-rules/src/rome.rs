@@ -155,6 +155,8 @@ pub fn next_effect(s: &GameState) -> Effect {
 /// What every column will do first, if the rebels end the month now.
 pub fn forecast(s: &GameState) -> Vec<Intent> {
     let mut s = s.clone();
+    // An open dilemma is foreseen as left alone.
+    s.dilemma = None;
     if s.phase == Phase::Rebels && apply_effect(&mut s, &Effect::EndRebelPhase).is_err() {
         return vec![];
     }

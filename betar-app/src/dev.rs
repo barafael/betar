@@ -1,7 +1,7 @@
 //! Looking at the game without playing it:
 //!
 //!     betar --shot out.png [--cam x,z,dist,yaw,pitch] [--select Betar]
-//!           [--months 3] [--help-open] [--wait seconds]
+//!           [--months 3] [--help-open] [--wait seconds] [--trap] [--dilemma]
 //!
 //! plays some months by itself, saves a screenshot, and exits. With `--bench` it
 //! first measures how fast it draws, as fast as it can, and when it hitched:
@@ -9,7 +9,7 @@
 
 use crate::camera::View;
 use crate::session::Session;
-use betar_rules::{Order, Phase, RegionId, preview};
+use betar_rules::{Order, Phase, Posture, RegionId, preview};
 use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, save_to_disk},
@@ -27,6 +27,10 @@ struct Shot {
     help: bool,
     wait: f32,
     bench: bool,
+    /// Lie in wait on a road a column is foretold to walk, before the shot.
+    trap: bool,
+    /// Leave the month's dilemma open over the map.
+    dilemma: bool,
 }
 
 impl Plugin for DevPlugin {
@@ -46,6 +50,8 @@ impl Plugin for DevPlugin {
             wait: value("--wait").and_then(|v| v.parse().ok()).unwrap_or(4.0),
             bench: args.iter().any(|a| a == "--bench"),
             help: args.iter().any(|a| a == "--help-open"),
+            trap: args.iter().any(|a| a == "--trap"),
+            dilemma: args.iter().any(|a| a == "--dilemma"),
         })
         .add_systems(Update, shoot);
         if args.iter().any(|a| a == "--bench") {
@@ -75,7 +81,24 @@ fn shoot(
     }
     if session.state.month <= shot.months && session.state.outcome.is_none() {
         if session.state.phase == Phase::Rebels {
-            for order in [Order::Storm, Order::Proclaim, Order::Recruit] {
+            if session.state.dilemma.is_some() {
+                session.answer(0);
+                if session.state.dilemma.is_some() {
+                    session.answer(1);
+                }
+            }
+            for r in RegionId::ALL {
+                let reg = session.state.region(r);
+                if reg.fighters > 0 {
+                    let p = if reg.support >= 2 {
+                        Posture::Recruit
+                    } else {
+                        Posture::Dig
+                    };
+                    session.posture(r, p);
+                }
+            }
+            for order in [Order::Storm, Order::Proclaim] {
                 for r in RegionId::ALL {
                     if preview(&session.state, r, order).is_ok() {
                         session.order(r, order);
@@ -87,6 +110,19 @@ fn shoot(
         return;
     }
     session.selected = shot.select;
+    session.dilemma_aside = !shot.dilemma;
+    if shot.trap && !*taken && session.state.regions.iter().all(|r| r.trap.is_none()) {
+        let s = &session.state;
+        let trap = betar_rules::rome::forecast(s).into_iter().find_map(|i| {
+            let to = i.to?;
+            [(to, i.from), (i.from, to)]
+                .into_iter()
+                .find(|&(r, road)| preview(s, r, Order::Trap { road }).is_ok())
+        });
+        if let Some((r, road)) = trap {
+            session.order(r, Order::Trap { road });
+        }
+    }
     let at = *ready_at.get_or_insert(
         now + if shot.bench {
             WARM_UP + MEASURE

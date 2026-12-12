@@ -10,29 +10,33 @@ use thiserror::Error;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Order {
     Hide,
-    Dig,
-    Recruit,
-    Requisition,
     Ambush,
+    /// Lie in wait on the road to a neighboring place, for a column that
+    /// walks it during the Roman phase.
+    Trap {
+        road: RegionId,
+    },
     Storm,
     Proclaim,
-    March { to: RegionId, count: i32 },
+    March {
+        to: RegionId,
+        count: i32,
+    },
 }
 
 impl Order {
-    /// How much it exposes the rebels who carry it out.
     /// How loud it is: what the Romans will hear of, even from hiding.
     pub fn noise(self) -> i32 {
         match self {
-            Order::Requisition | Order::Proclaim | Order::Storm => 3,
-            Order::Recruit | Order::Ambush => 2,
+            Order::Proclaim | Order::Storm => 3,
+            Order::Ambush => 2,
             _ => 0,
         }
     }
 
+    /// How much it exposes the rebels who carry it out.
     fn exposure(self) -> i32 {
         match self {
-            Order::Recruit => 1,
             Order::Ambush | Order::Proclaim => 2,
             Order::Storm => 3,
             _ => 0,
@@ -47,6 +51,15 @@ pub enum Effect {
         at: RegionId,
         order: Order,
         rolls: [Roll; 2],
+    },
+    /// Set what the bands in a place do each month. Costs no order.
+    Posture {
+        at: RegionId,
+        posture: Posture,
+    },
+    /// Answer the month's dilemma.
+    Answer {
+        choice: u8,
     },
     EndRebelPhase,
     MoveColumn {
@@ -83,14 +96,6 @@ pub enum RuleError {
     NoFighters,
     #[error("Already hidden")]
     AlreadyHidden,
-    #[error("The tunnels are complete")]
-    TunnelsComplete,
-    #[error("No weapons left")]
-    NoArms,
-    #[error("Nobody here will join")]
-    NoRecruits,
-    #[error("The villages are stripped bare")]
-    NoSupport,
     #[error("No column within reach")]
     NoColumn,
     #[error("The column is safe behind the walls of a garrisoned town")]
@@ -111,6 +116,14 @@ pub enum RuleError {
     TooFar,
     #[error("Not enough fighters")]
     NotEnoughFighters,
+    #[error("No road leads there")]
+    NoRoad,
+    #[error("The month's dilemma is still to be decided")]
+    Undecided,
+    #[error("Nothing to decide")]
+    NothingToDecide,
+    #[error("Not enough to pay for it")]
+    CannotAfford,
 }
 
 /// What an order would do, in words, or why it is not allowed.
@@ -130,12 +143,16 @@ pub fn preview(s: &GameState, r: RegionId, order: Order) -> Result<String, RuleE
             "Exposure to 0, but the banner comes down (-2 legitimacy)".into()
         }
         Order::Hide => "Exposure to 0".into(),
-        Order::Dig => "+1 tunnels: harder to find, better cover".into(),
-        Order::Recruit => {
-            let n = s.recruits(r);
-            format!("+{n} fighters, -{n} weapons, +{exposed} exposure")
+        Order::Trap { road } => {
+            let o = s.trap_odds(r, 6);
+            format!(
+                "Quiet. Strikes the first column on the road to {} this month: a column of 6 \
+                 would lose {}, you {}",
+                road.name(),
+                o.sure().0,
+                o.sure().1
+            )
         }
-        Order::Requisition => format!("+{} grain, -1 support", r.requisition()),
         Order::Ambush => {
             let c = s.ambush_target(r).expect("checked");
             let o = s.odds(r, c.strength, false);
@@ -188,12 +205,7 @@ fn check(s: &GameState, r: RegionId, order: Order) -> Result<(), RuleError> {
     let ok = |cond: bool, e: RuleError| if cond { Ok(()) } else { Err(e) };
     match order {
         Order::Hide => ok(reg.exposure > 0 || reg.free, AlreadyHidden),
-        Order::Dig => ok(reg.tunnels < MAX_TUNNELS, TunnelsComplete),
-        Order::Recruit => {
-            ok(s.arms > 0, NoArms)?;
-            ok(s.recruits(r) > 0, NoRecruits)
-        }
-        Order::Requisition => ok(reg.support > 0, NoSupport),
+        Order::Trap { road } => ok(r.borders(road), NoRoad),
         Order::Ambush => {
             let near = s.columns.iter().any(|c| c.at == r || c.at.borders(r));
             ok(near, NoColumn)?;
@@ -222,7 +234,10 @@ pub fn apply_effect(s: &mut GameState, effect: &Effect) -> Result<(), RuleError>
         return Err(RuleError::GameOver);
     }
     let expect = match effect {
-        Effect::Rebel { .. } | Effect::EndRebelPhase => Phase::Rebels,
+        Effect::Rebel { .. }
+        | Effect::Posture { .. }
+        | Effect::Answer { .. }
+        | Effect::EndRebelPhase => Phase::Rebels,
         _ => Phase::Romans,
     };
     if s.phase != expect {
@@ -233,7 +248,31 @@ pub fn apply_effect(s: &mut GameState, effect: &Effect) -> Result<(), RuleError>
             check(s, at, order)?;
             rebel_order(s, at, order, rolls);
         }
-        Effect::EndRebelPhase => s.phase = Phase::Romans,
+        Effect::Posture { at, posture } => {
+            if s.region(at).fighters <= 0 {
+                return Err(RuleError::NoFighters);
+            }
+            s.region_mut(at).posture = posture;
+        }
+        Effect::Answer { choice } => {
+            let p = s.dilemma.ok_or(RuleError::NothingToDecide)?;
+            let choices = p.choices();
+            let c = choices
+                .get(choice as usize)
+                .ok_or(RuleError::NothingToDecide)?;
+            if !p.affordable(s, c) {
+                return Err(RuleError::CannotAfford);
+            }
+            s.dilemma = None;
+            crate::dilemma::apply(s, p, c);
+        }
+        Effect::EndRebelPhase => {
+            if s.dilemma.is_some() {
+                return Err(RuleError::Undecided);
+            }
+            work(s);
+            s.phase = Phase::Romans;
+        }
         Effect::MoveColumn { column, to } => {
             let i = ready_column(s, column)?;
             let why = crate::rome::decide(s)
@@ -261,6 +300,7 @@ pub fn apply_effect(s: &mut GameState, effect: &Effect) -> Result<(), RuleError>
                     why.told()
                 ));
             }
+            spring(s, column, from, to);
         }
         Effect::RestColumn { column } => {
             let i = ready_column(s, column)?;
@@ -366,21 +406,12 @@ fn rebel_order(s: &mut GameState, r: RegionId, order: Order, rolls: [Roll; 2]) {
             }
             s.say(format!("{name}: the fighters melt away underground."));
         }
-        Order::Dig => {
-            s.region_mut(r).tunnels += 1;
-            s.say(format!("{name}: new tunnels are dug."));
-        }
-        Order::Recruit => {
-            let n = s.recruits(r);
-            s.region_mut(r).fighters += n;
-            s.arms -= n;
-            expose(s, r, order.exposure());
-            s.say(format!("{name}: {n} bands take up arms."));
-        }
-        Order::Requisition => {
-            s.grain += r.requisition();
-            s.region_mut(r).support -= 1;
-            s.say(format!("{name}: grain is seized. The villagers grumble."));
+        Order::Trap { road } => {
+            s.region_mut(r).trap = Some(road);
+            s.say(format!(
+                "{name}: bands lie in wait on the road to {}.",
+                road.name()
+            ));
         }
         Order::Ambush => {
             let c = s.ambush_target(r).expect("checked").clone();
@@ -392,22 +423,7 @@ fn rebel_order(s: &mut GameState, r: RegionId, order: Order, rolls: [Roll; 2]) {
                 "Ambush near {}: {romans} Roman and {rebels} rebel bands lost.",
                 c.at.name()
             ));
-            // The roads around it are no longer safe for the grain carts.
-            for place in RegionId::ALL {
-                if place == c.at || place.borders(c.at) {
-                    s.region_mut(place).cut = true;
-                }
-            }
-            let glory = romans / GLORY;
-            if glory > 0 {
-                s.legitimacy += glory;
-                s.say(format!(
-                    "The victory is sung in the villages. +{glory} legitimacy"
-                ));
-            }
-            let hit = s.columns.iter_mut().find(|x| x.id == c.id);
-            hit.expect("still there").strength -= romans;
-            remove_dead_columns(s);
+            struck(s, c.id, c.at, romans);
         }
         Order::Storm => {
             let odds = s.odds(r, s.region(r).garrison, true);
@@ -441,6 +457,105 @@ fn rebel_order(s: &mut GameState, r: RegionId, order: Order, rolls: [Roll; 2]) {
             }
             s.say(format!("{count} bands march from {name} to {}.", to.name()));
         }
+    }
+}
+
+/// After a column was hit: the roads around it are no longer safe for the
+/// grain carts, the victory is sung, and the dead are counted.
+fn struck(s: &mut GameState, id: ColumnId, at: RegionId, romans: i32) {
+    for place in RegionId::ALL {
+        if place == at || place.borders(at) {
+            s.region_mut(place).cut = true;
+        }
+    }
+    let glory = romans / GLORY;
+    if glory > 0 {
+        s.legitimacy += glory;
+        s.say(format!(
+            "The victory is sung in the villages. +{glory} legitimacy"
+        ));
+    }
+    let hit = s.columns.iter_mut().find(|x| x.id == id);
+    hit.expect("still there").strength -= romans;
+    remove_dead_columns(s);
+}
+
+/// A column walked from `from` to `to`: bands lying in wait on that road
+/// strike. A train with a legion at or next to where it goes is left alone:
+/// it would come at once.
+fn spring(s: &mut GameState, id: ColumnId, from: RegionId, to: RegionId) {
+    let Some(c) = s.column(id).cloned() else {
+        return;
+    };
+    let covered = c.kind == Kind::Train
+        && s.columns
+            .iter()
+            .any(|e| e.kind == Kind::Legion && (e.at == to || e.at.borders(to)));
+    if covered {
+        return;
+    }
+    let waiting = [(from, to), (to, from)]
+        .into_iter()
+        .find(|&(r, road)| s.region(r).trap == Some(road) && s.region(r).fighters > 0);
+    let Some((r, _)) = waiting else { return };
+    s.region_mut(r).trap = None;
+    let odds = s.trap_odds(r, c.strength);
+    let (romans, rebels) = attack(s, r, to, odds, None);
+    expose(s, r, 2);
+    let reg = s.region_mut(r);
+    reg.noise = (reg.noise + 2).min(MAX_NOISE);
+    s.say(format!(
+        "The trap on the road from {} to {} springs: {romans} Roman and {rebels} rebel bands \
+         lost.",
+        from.name(),
+        to.name()
+    ));
+    struck(s, id, to, romans);
+}
+
+/// The standing work of the month, wherever no order was given.
+fn work(s: &mut GameState) {
+    let mut done = vec![];
+    for r in RegionId::ALL {
+        let reg = s.region(r);
+        if reg.fighters <= 0 || reg.acted {
+            continue;
+        }
+        let posture = reg.posture;
+        match posture {
+            Posture::LieLow => expose(s, r, -1),
+            Posture::Dig => {
+                if reg.tunnels < MAX_TUNNELS {
+                    s.region_mut(r).tunnels += 1;
+                    done.push(format!("tunnels deepen at {}", r.name()));
+                }
+            }
+            Posture::Forage => {
+                if reg.support > 0 {
+                    let n = r.requisition();
+                    s.grain += n;
+                    s.region_mut(r).support -= 1;
+                    done.push(format!("{} gives {n} grain", r.name()));
+                }
+            }
+            Posture::Recruit => {
+                let n = s.recruits(r);
+                if n > 0 {
+                    s.region_mut(r).support -= 1;
+                    s.region_mut(r).fighters += n;
+                    s.arms -= n;
+                    expose(s, r, 1);
+                    done.push(format!("{n} bands take up arms at {}", r.name()));
+                }
+            }
+        }
+        let reg = s.region_mut(r);
+        reg.noise = (reg.noise + posture.noise()).min(MAX_NOISE);
+    }
+    if !done.is_empty() {
+        let mut line = done.join("; ");
+        line[..1].make_ascii_uppercase();
+        s.say(format!("{line}."));
     }
 }
 
@@ -630,6 +745,10 @@ fn end_month(s: &mut GameState) {
             reg.exposure = reg.exposure.max(2);
         }
         reg.acted = false;
+        reg.trap = None;
+        if reg.fighters <= 0 {
+            reg.posture = Posture::LieLow;
+        }
     }
     for c in &mut s.columns {
         c.moved = false;
@@ -638,6 +757,9 @@ fn end_month(s: &mut GameState) {
     s.orders = ORDERS;
     s.phase = Phase::Rebels;
     s.month += 1;
+    if s.month <= s.last_month() {
+        crate::dilemma::draw(s);
+    }
 }
 
 fn check_end(s: &mut GameState) {

@@ -4,6 +4,7 @@
 //! march toward whatever they can see. All changes go through [`apply_effect`].
 
 mod dice;
+pub mod dilemma;
 mod effect;
 mod map;
 pub mod rome;

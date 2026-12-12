@@ -1,8 +1,9 @@
-//! Where the Romans will march, drawn on the roads while the rebels plan.
+//! Where the Romans will march, drawn on the roads while the rebels plan, and
+//! where the rebels lie in wait for them.
 
 use crate::session::Session;
 use crate::terrain::{height, way};
-use betar_rules::{Phase, rome};
+use betar_rules::{Phase, RegionId, rome};
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology},
@@ -18,9 +19,13 @@ impl Plugin for IntentPlugin {
     }
 }
 
-/// Red for the chevrons, and a pale band under them.
+/// Red for the chevrons, a pale band under them, and blue for a trap.
 #[derive(Resource)]
-struct Ink(Handle<StandardMaterial>, Handle<StandardMaterial>);
+struct Ink(
+    Handle<StandardMaterial>,
+    Handle<StandardMaterial>,
+    Handle<StandardMaterial>,
+);
 
 #[derive(Component)]
 struct Arrow;
@@ -42,15 +47,22 @@ fn setup(mut commands: Commands, mut materials: ResMut<Assets<StandardMaterial>>
         cull_mode: None::<Face>,
         ..default()
     });
-    commands.insert_resource(Ink(ink, band));
+    let trap = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.16, 0.27, 0.47, 0.75),
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        cull_mode: None::<Face>,
+        ..default()
+    });
+    commands.insert_resource(Ink(ink, band, trap));
 }
 
 /// Leave the ends of a road free for the places themselves.
 const SPARE: f32 = 3.0;
 
-/// A pale band along a road, fading in and out at its ends.
-fn band(points: &[Vec2]) -> Mesh {
-    const WIDE: f32 = 0.42;
+/// A band along a road, `wide` to each side and `lift` above the ground,
+/// fading in and out at its ends.
+fn band(points: &[Vec2], wide: f32, lift: f32) -> Mesh {
     let total: f32 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
     let (mut pos, mut colors, mut idx) = (vec![], vec![], vec![]);
     let mut walked = 0.0;
@@ -62,8 +74,8 @@ fn band(points: &[Vec2]) -> Mesh {
         let side = ahead.normalize_or_zero().perp();
         let from_end = (walked - SPARE + 0.6).min(total - SPARE + 0.6 - walked);
         let alpha = (from_end / 1.2).clamp(0.0, 1.0);
-        for q in [p + side * WIDE, p - side * WIDE] {
-            pos.push([q.x, height(q.x, q.y) + 0.21, q.y]);
+        for q in [p + side * wide, p - side * wide] {
+            pos.push([q.x, height(q.x, q.y) + lift, q.y]);
             colors.push([1.0, 1.0, 1.0, alpha]);
         }
         if i > 0 {
@@ -135,12 +147,26 @@ fn show(
     if s.phase != Phase::Rebels || s.outcome.is_some() {
         return;
     }
+    // Traps: wider and lower, so a column foretold to walk into one shows it as
+    // a blue rim around the march.
+    for r in RegionId::ALL {
+        let Some(road) = s.region(r).trap else {
+            continue;
+        };
+        let Some(points) = way(r, road) else { continue };
+        commands.spawn((
+            Mesh3d(meshes.add(band(&points, 0.62, 0.19))),
+            MeshMaterial3d(ink.2.clone()),
+            bevy::light::NotShadowCaster,
+            Arrow,
+        ));
+    }
     for intent in rome::forecast(s) {
         let Some(points) = intent.to.and_then(|to| way(intent.from, to)) else {
             continue;
         };
         commands.spawn((
-            Mesh3d(meshes.add(band(&points))),
+            Mesh3d(meshes.add(band(&points, 0.42, 0.21))),
             MeshMaterial3d(ink.1.clone()),
             bevy::light::NotShadowCaster,
             Arrow,

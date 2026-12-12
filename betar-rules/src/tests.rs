@@ -1,24 +1,38 @@
 use crate::*;
 
-type Bot = fn(&GameState) -> Option<(RegionId, Order)>;
+/// One thing a player can do.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Move {
+    Order(RegionId, Order),
+    Posture(RegionId, Posture),
+    Answer(u8),
+    End,
+}
+
+impl Move {
+    fn effect(self, dice: &mut Dice) -> Effect {
+        match self {
+            Move::Order(at, order) => Effect::Rebel {
+                at,
+                order,
+                rolls: dice.rolls(),
+            },
+            Move::Posture(at, posture) => Effect::Posture { at, posture },
+            Move::Answer(choice) => Effect::Answer { choice },
+            Move::End => Effect::EndRebelPhase,
+        }
+    }
+}
+
+type Bot = fn(&GameState) -> Move;
 
 fn play(seed: u64, bot: Bot) -> (GameState, Vec<Effect>) {
-    let mut s = GameState {
-        seed,
-        ..GameState::default()
-    };
+    let mut s = GameState::new(seed);
     let mut dice = Dice::new(seed);
     let mut record = vec![];
     while s.outcome.is_none() {
         let e = match s.phase {
-            Phase::Rebels => match bot(&s) {
-                Some((at, order)) => Effect::Rebel {
-                    at,
-                    order,
-                    rolls: dice.rolls(),
-                },
-                None => Effect::EndRebelPhase,
-            },
+            Phase::Rebels => bot(&s).effect(&mut dice),
             Phase::Romans => rome::next_effect(&s),
         };
         apply_effect(&mut s, &e).expect("legal effect");
@@ -37,42 +51,140 @@ fn ok(s: &GameState, r: RegionId, o: Order) -> bool {
     preview(s, r, o).is_ok()
 }
 
-fn pick(s: &GameState, orders: &[Order]) -> Option<(RegionId, Order)> {
+fn pick(s: &GameState, orders: &[Order]) -> Option<Move> {
     orders.iter().find_map(|&o| {
         RegionId::ALL
             .into_iter()
             .filter(|&r| ok(s, r, o))
             .max_by_key(|&r| s.region(r).fighters)
-            .map(|r| (r, o))
+            .map(|r| Move::Order(r, o))
     })
 }
 
+/// The affordable answer to the month's dilemma that `worth` likes best.
+fn answer(s: &GameState, worth: fn(&GameState, &[dilemma::Delta]) -> i32) -> Option<Move> {
+    let p = s.dilemma?;
+    let choices = p.choices();
+    let best = (0..choices.len())
+        .filter(|&k| p.affordable(s, &choices[k]))
+        .max_by_key(|&k| (worth(s, &choices[k].deltas), std::cmp::Reverse(k)))
+        .expect("some answer is free");
+    Some(Move::Answer(best as u8))
+}
+
+/// A plain reckoning of what a dilemma's choice is worth.
+fn reckon(s: &GameState, deltas: &[dilemma::Delta]) -> i32 {
+    use dilemma::Delta::*;
+    deltas
+        .iter()
+        .map(|d| match *d {
+            Legitimacy(n) => 4 * n,
+            Fighters(n) => 3 * n,
+            Grain(n) => n * if s.grain < 2 * s.upkeep() { 2 } else { 1 },
+            Arms(n) | Silver(n) => n,
+            Support(n) | Tunnels(n) => 2 * n,
+            Exposure(n) => -3 * n,
+            Noise(n) => -n,
+            Air => 2,
+        })
+        .sum()
+}
+
+/// What a sensible commander would set a place to.
+fn sensible(s: &GameState, r: RegionId) -> Posture {
+    let reg = s.region(r);
+    if reg.exposure >= 2 && threat(s, r) > reg.fighters * 2 {
+        Posture::LieLow
+    } else if s.grain < s.upkeep() * 2 && reg.support > 0 {
+        Posture::Forage
+    } else if reg.tunnels < 1 {
+        Posture::Dig
+    } else if s.recruits(r) > 0 && reg.support >= 2 {
+        Posture::Recruit
+    } else if reg.tunnels < 2 {
+        Posture::Dig
+    } else {
+        Posture::LieLow
+    }
+}
+
+/// Whether a place's posture has stopped making sense.
+fn wasted(s: &GameState, r: RegionId) -> bool {
+    let reg = s.region(r);
+    match reg.posture {
+        Posture::Dig => reg.tunnels >= MAX_TUNNELS,
+        Posture::Forage => reg.support == 0,
+        Posture::Recruit => s.recruits(r) == 0,
+        Posture::LieLow => sensible(s, r) != Posture::LieLow,
+    }
+}
+
+/// Fix the first posture that has stopped making sense.
+fn tend(s: &GameState) -> Option<Move> {
+    RegionId::ALL.into_iter().find_map(|r| {
+        let want = sensible(s, r);
+        let reg = s.region(r);
+        let fix = reg.fighters > 0 && reg.posture != want && wasted(s, r);
+        fix.then_some(Move::Posture(r, want))
+    })
+}
+
+fn threat(s: &GameState, r: RegionId) -> i32 {
+    s.columns
+        .iter()
+        .filter(|c| c.at.distance(r) <= 1)
+        .map(|c| c.strength)
+        .sum::<i32>()
+}
+
 /// Never fights.
-fn passive(s: &GameState) -> Option<(RegionId, Order)> {
-    pick(s, &[Order::Dig, Order::Recruit])
+fn passive(s: &GameState) -> Move {
+    answer(s, reckon).or_else(|| tend(s)).unwrap_or(Move::End)
 }
 
 /// Always attacks, shouts about it, and never hides.
-fn reckless(s: &GameState) -> Option<(RegionId, Order)> {
-    pick(
-        s,
-        &[Order::Storm, Order::Proclaim, Order::Ambush, Order::Recruit],
-    )
+fn reckless(s: &GameState) -> Move {
+    answer(s, |_, d| d.len() as i32)
+        .or_else(|| {
+            RegionId::ALL.into_iter().find_map(|r| {
+                let reg = s.region(r);
+                let want = if s.recruits(r) > 0 {
+                    Posture::Recruit
+                } else {
+                    Posture::Forage
+                };
+                (reg.fighters > 0 && reg.posture != want).then_some(Move::Posture(r, want))
+            })
+        })
+        .or_else(|| pick(s, &[Order::Storm, Order::Proclaim, Order::Ambush]))
+        .unwrap_or(Move::End)
+}
+
+/// Where a column is foretold to walk a road next to `r`, the road to lie in
+/// wait on, and how strong the column is.
+fn foretold_road(s: &GameState, r: RegionId) -> Option<(RegionId, i32)> {
+    rome::forecast(s).into_iter().find_map(|i| {
+        let to = i.to?;
+        let strength = s.column(i.column)?.strength;
+        if i.from == r && r.borders(to) {
+            Some((to, strength))
+        } else if to == r {
+            Some((i.from, strength))
+        } else {
+            None
+        }
+    })
 }
 
 /// Strikes when it expects to win; vanishes when something stronger is close.
-fn careful(s: &GameState) -> Option<(RegionId, Order)> {
-    let threat = |r: RegionId| {
-        s.columns
-            .iter()
-            .filter(|c| c.at.distance(r) <= 1)
-            .map(|c| c.strength)
-            .sum::<i32>()
-    };
+fn careful(s: &GameState) -> Move {
+    if let Some(m) = answer(s, reckon).or_else(|| tend(s)) {
+        return m;
+    }
     for r in RegionId::ALL {
         let reg = s.region(r);
-        if reg.exposure >= 3 && threat(r) > reg.fighters * 2 && ok(s, r, Order::Hide) {
-            return Some((r, Order::Hide));
+        if reg.exposure >= 3 && threat(s, r) > reg.fighters * 2 && ok(s, r, Order::Hide) {
+            return Move::Order(r, Order::Hide);
         }
         if reg.hidden()
             && ok(s, r, Order::Ambush)
@@ -80,24 +192,26 @@ fn careful(s: &GameState) -> Option<(RegionId, Order)> {
             && s.ambush_target(r)
                 .is_some_and(|c| c.strength <= reg.fighters * 3 / 2)
         {
-            return Some((r, Order::Ambush));
+            return Move::Order(r, Order::Ambush);
         }
-    }
-    if s.grain < s.upkeep() * 2
-        && let Some(x) = pick(s, &[Order::Requisition])
-    {
-        return Some(x);
+        if let Some((road, strength)) = foretold_road(s, r)
+            && reg.fighters >= 4
+            && strength <= reg.fighters * 2
+            && ok(s, r, Order::Trap { road })
+        {
+            return Move::Order(r, Order::Trap { road });
+        }
     }
     for r in RegionId::ALL {
         let reg = s.region(r);
         if ok(s, r, Order::Storm) && s.odds(r, reg.garrison, true).romans.1 >= reg.garrison {
-            return Some((r, Order::Storm));
+            return Move::Order(r, Order::Storm);
         }
-        if ok(s, r, Order::Proclaim) && threat(r) <= reg.fighters {
-            return Some((r, Order::Proclaim));
+        if ok(s, r, Order::Proclaim) && threat(s, r) <= reg.fighters {
+            return Move::Order(r, Order::Proclaim);
         }
     }
-    pick(s, &[Order::Recruit, Order::Dig])
+    Move::End
 }
 
 /// Deliberate strategy: hide vs. strike must matter. Hiding forever loses, and
@@ -146,10 +260,7 @@ fn replay_converges() {
     let (end, record) = play(7, careful);
     let text = ron::to_string(&record).unwrap();
     let record: Vec<Effect> = ron::from_str(&text).unwrap();
-    let mut s = GameState {
-        seed: 7,
-        ..GameState::default()
-    };
+    let mut s = GameState::new(7);
     for e in &record {
         apply_effect(&mut s, e).unwrap();
     }
@@ -163,7 +274,7 @@ fn illegal_effects_change_nothing() {
     let mut dice = Dice::new(1);
     let order = Effect::Rebel {
         at: RegionId::Jerusalem,
-        order: Order::Dig,
+        order: Order::Hide,
         rolls: dice.rolls(),
     };
     assert_eq!(apply_effect(&mut s, &order), Err(RuleError::NoFighters));
@@ -194,27 +305,35 @@ fn romans_ignore_hidden_rebels() {
     );
 }
 
-/// Every order the lookahead bot weighs: all legal ones, marching with all or
-/// half of the bands, or ending the month.
-fn options(s: &GameState) -> Vec<Option<(RegionId, Order)>> {
-    let mut all = vec![None];
+/// Every move the lookahead bot weighs: the answers to an open dilemma, or
+/// else every legal order (marching with all or half of the bands), every
+/// posture of a place not yet changed this month, and ending the month.
+fn options(s: &GameState, changed: &[RegionId]) -> Vec<Move> {
+    if let Some(p) = s.dilemma {
+        let choices = p.choices();
+        return (0..choices.len())
+            .filter(|&k| p.affordable(s, &choices[k]))
+            .map(|k| Move::Answer(k as u8))
+            .collect();
+    }
+    let mut all = vec![Move::End];
     for r in RegionId::ALL {
-        let simple = [
-            Order::Hide,
-            Order::Dig,
-            Order::Recruit,
-            Order::Requisition,
-            Order::Ambush,
-            Order::Storm,
-            Order::Proclaim,
-        ];
         let f = s.region(r).fighters;
+        if f > 0 && !changed.contains(&r) {
+            for p in Posture::ALL {
+                if p != s.region(r).posture {
+                    all.push(Move::Posture(r, p));
+                }
+            }
+        }
+        let simple = [Order::Hide, Order::Ambush, Order::Storm, Order::Proclaim];
+        let traps = r.neighbors().map(|road| Order::Trap { road });
         let marches = r
             .paths()
             .flat_map(|to| [f, f / 2].map(|count| Order::March { to, count }));
-        for o in simple.into_iter().chain(marches) {
-            if ok(s, r, o) && !all.contains(&Some((r, o))) {
-                all.push(Some((r, o)));
+        for o in simple.into_iter().chain(traps).chain(marches) {
+            if ok(s, r, o) && !all.contains(&Move::Order(r, o)) {
+                all.push(Move::Order(r, o));
             }
         }
     }
@@ -234,14 +353,7 @@ fn rollout(mut s: GameState, dice: &mut Dice) -> f32 {
                 .fold(0, |h, r| h * 100 + r.percent() as u64);
         }
         let e = match s.phase {
-            Phase::Rebels => match careful(&s) {
-                Some((at, order)) => Effect::Rebel {
-                    at,
-                    order,
-                    rolls: dice.rolls(),
-                },
-                None => Effect::EndRebelPhase,
-            },
+            Phase::Rebels => careful(&s).effect(dice),
             Phase::Romans => rome::next_effect(&s),
         };
         apply_effect(&mut s, &e).expect("legal effect");
@@ -254,27 +366,19 @@ fn rollout(mut s: GameState, dice: &mut Dice) -> f32 {
     }
 }
 
-/// A skilled player: tries each order, plays each out a few times, takes the
+/// A skilled player: tries each move, plays each out a few times, takes the
 /// best. It sees what the player sees, and the dice it plays out are fresh.
-fn lookahead(s: &GameState, dice: &mut Dice, tries: u32) -> Option<(RegionId, Order)> {
-    let mut best = (f32::MIN, None);
-    for o in options(s) {
+fn lookahead(s: &GameState, dice: &mut Dice, tries: u32, changed: &[RegionId]) -> Move {
+    let mut best = (f32::MIN, Move::End);
+    for m in options(s, changed) {
         let mut score = 0.0;
         for _ in 0..tries {
             let mut t = s.clone();
-            let e = match o {
-                Some((at, order)) => Effect::Rebel {
-                    at,
-                    order,
-                    rolls: dice.rolls(),
-                },
-                None => Effect::EndRebelPhase,
-            };
-            apply_effect(&mut t, &e).expect("legal effect");
+            apply_effect(&mut t, &m.effect(dice)).expect("legal effect");
             score += rollout(t, dice);
         }
         if score > best.0 {
-            best = (score, o);
+            best = (score, m);
         }
     }
     best.1
@@ -354,43 +458,37 @@ impl Tally {
 /// Plays one game, noting how often the rebels' orders changed where a column
 /// was about to march.
 fn tally_game(seed: u64, bot: Result<Bot, u32>, tally: &mut Tally) {
-    let mut s = GameState {
-        seed,
-        ..GameState::default()
-    };
+    let mut s = GameState::new(seed);
     let mut dice = Dice::new(seed);
     let mut orders = vec![];
     let (mut columns, mut redirected) = (0, 0);
     let mut planned = None;
+    let mut changed = vec![];
     while s.outcome.is_none() {
         if s.phase == Phase::Rebels && planned.is_none() {
             planned = Some(forecast(&s));
+            changed.clear();
         }
         let e = match s.phase {
             Phase::Rebels => {
-                let choice = match bot {
+                let m = match bot {
                     Ok(bot) => bot(&s),
-                    Err(tries) => lookahead(&s, &mut dice, tries),
+                    Err(tries) => lookahead(&s, &mut dice, tries, &changed),
                 };
-                match choice {
-                    Some((at, order)) => {
-                        orders.push(order);
-                        Effect::Rebel {
-                            at,
-                            order,
-                            rolls: dice.rolls(),
-                        }
-                    }
-                    None => {
+                match m {
+                    Move::Order(_, order) => orders.push(order),
+                    Move::Posture(r, _) => changed.push(r),
+                    Move::End => {
                         let after = forecast(&s);
                         let before = planned.take().unwrap_or_default();
                         for (a, b) in after.iter().zip(&before) {
                             columns += 1;
                             redirected += u32::from(a != b);
                         }
-                        Effect::EndRebelPhase
                     }
+                    Move::Answer(_) => {}
                 }
+                m.effect(&mut dice)
             }
             Phase::Romans => rome::next_effect(&s),
         };
@@ -463,10 +561,16 @@ fn skill() {
             careful.crushed * 100 >= careful.games * 2,
             "the revolt can be crushed"
         );
-        assert!(skilled.share("Ambush") >= 12.0, "ambushes carry the war");
-        assert!(skilled.share("Storm") <= 16.0, "storming is not the way");
         assert!(
-            skilled.redirected * 100 >= skilled.columns * 38,
+            skilled.share("Ambush") + skilled.share("Trap") >= 12.0,
+            "ambushes carry the war"
+        );
+        assert!(skilled.share("Storm") <= 16.0, "storming is not the way");
+        // Standing postures keep up their noise from month to month, so Rome
+        // is already drawn before the month begins, and the orders within a
+        // month turn it somewhat less often than when all noise was ordered.
+        assert!(
+            skilled.redirected * 100 >= skilled.columns * 30,
             "the rebels move Rome"
         );
     }
@@ -476,19 +580,12 @@ fn skill() {
 #[test]
 fn forecast_comes_true() {
     for seed in 1..=40 {
-        let mut s = GameState {
-            seed,
-            ..GameState::default()
-        };
+        let mut s = GameState::new(seed);
         let mut dice = Dice::new(seed);
         while s.outcome.is_none() {
             if s.phase == Phase::Rebels {
                 match careful(&s) {
-                    Some((at, order)) => {
-                        let rolls = dice.rolls();
-                        apply_effect(&mut s, &Effect::Rebel { at, order, rolls }).unwrap();
-                    }
-                    None => {
+                    Move::End => {
                         let foretold = rome::forecast(&s);
                         apply_effect(&mut s, &Effect::EndRebelPhase).unwrap();
                         let mut seen = vec![];
@@ -504,6 +601,7 @@ fn forecast_comes_true() {
                             apply_effect(&mut s, &e).unwrap();
                         }
                     }
+                    m => apply_effect(&mut s, &m.effect(&mut dice)).unwrap(),
                 }
             } else {
                 let e = rome::next_effect(&s);
@@ -520,4 +618,77 @@ fn ambush_from_hiding_is_sure() {
         rebels: (1, 3),
     };
     assert_eq!(odds.sure(), (4, 1));
+}
+
+/// Bands lying in wait on a road strike the column that walks it, and only
+/// that road.
+#[test]
+fn trap_springs_on_its_road() {
+    let mut s = GameState::new(3);
+    s.dilemma = None;
+    let betar = s.region(RegionId::Betar).fighters;
+    assert!(betar > 0);
+    let trap = |road| Effect::Rebel {
+        at: RegionId::Betar,
+        order: Order::Trap { road },
+        rolls: [Roll::new(50); 2],
+    };
+    apply_effect(&mut s, &trap(RegionId::Jerusalem)).unwrap();
+    assert_eq!(s.region(RegionId::Betar).noise, 0, "lying in wait is quiet");
+    apply_effect(&mut s, &Effect::EndRebelPhase).unwrap();
+    let id = s.columns[0].id;
+    let before = s.columns[0].strength;
+    apply_effect(
+        &mut s,
+        &Effect::MoveColumn {
+            column: id,
+            to: RegionId::Betar,
+        },
+    )
+    .unwrap();
+    let after = s.column(id).map_or(0, |c| c.strength);
+    assert!(after < before, "the trap struck");
+    assert!(s.region(RegionId::Betar).trap.is_none(), "and is spent");
+}
+
+/// The month's dilemma must be decided before the month can end.
+#[test]
+fn dilemma_before_the_month_ends() {
+    let mut s = GameState::new(5);
+    assert!(s.dilemma.is_some(), "every month of the war brings one");
+    assert_eq!(
+        apply_effect(&mut s, &Effect::EndRebelPhase),
+        Err(RuleError::Undecided)
+    );
+    apply_effect(&mut s, &Effect::Answer { choice: 1 }).unwrap();
+    apply_effect(&mut s, &Effect::EndRebelPhase).unwrap();
+}
+
+/// Postures work as the month passes, but not where an order was given.
+#[test]
+fn postures_rest_where_orders_were_given() {
+    let mut s = GameState::new(9);
+    s.dilemma = None;
+    let dig = |at| Effect::Posture {
+        at,
+        posture: Posture::Dig,
+    };
+    apply_effect(&mut s, &dig(RegionId::Shephelah)).unwrap();
+    apply_effect(&mut s, &dig(RegionId::Herodium)).unwrap();
+    let order = Effect::Rebel {
+        at: RegionId::Herodium,
+        order: Order::Trap {
+            road: RegionId::Betar,
+        },
+        rolls: [Roll::new(50); 2],
+    };
+    apply_effect(&mut s, &order).unwrap();
+    let tunnels = |s: &GameState, r| s.region(r).tunnels;
+    let (shephelah, herodium) = (
+        tunnels(&s, RegionId::Shephelah),
+        tunnels(&s, RegionId::Herodium),
+    );
+    apply_effect(&mut s, &Effect::EndRebelPhase).unwrap();
+    assert_eq!(tunnels(&s, RegionId::Shephelah), shephelah + 1);
+    assert_eq!(tunnels(&s, RegionId::Herodium), herodium);
 }
