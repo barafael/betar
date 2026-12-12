@@ -9,6 +9,11 @@ use bevy::prelude::*;
 /// Pause between Roman moves, so they can be followed.
 const ROMAN_PACE: f32 = 0.6;
 
+/// Whether any column is still on the road. Rome hands the month back only
+/// once they have all arrived.
+#[derive(Resource, Default, PartialEq)]
+pub struct Marching(pub bool);
+
 #[derive(Resource)]
 pub struct Session {
     pub state: GameState,
@@ -82,9 +87,15 @@ impl Session {
         }
     }
 
-    pub fn roman_step(&mut self) {
+    /// Rome's next move. Ending the phase waits while `marching`; returns
+    /// whether a move was made.
+    pub fn roman_step(&mut self, marching: bool) -> bool {
         let effect = rome::next_effect(&self.state);
+        if marching && matches!(effect, Effect::EndRomanPhase) {
+            return false;
+        }
         self.submit(effect);
+        true
     }
 }
 
@@ -101,18 +112,23 @@ impl Plugin for SessionPlugin {
         } else {
             Session::new()
         })
+        .init_resource::<Marching>()
         .add_systems(Update, play_romans);
     }
 }
 
-fn play_romans(mut session: ResMut<Session>, time: Res<Time>, mut wait: Local<f32>) {
+fn play_romans(
+    mut session: ResMut<Session>,
+    marching: Res<Marching>,
+    time: Res<Time>,
+    mut wait: Local<f32>,
+) {
     if session.state.phase != Phase::Romans || session.state.outcome.is_some() {
         *wait = ROMAN_PACE;
         return;
     }
     *wait -= time.delta_secs();
-    if *wait <= 0.0 {
+    if *wait <= 0.0 && session.roman_step(marching.0) {
         *wait = ROMAN_PACE;
-        session.roman_step();
     }
 }

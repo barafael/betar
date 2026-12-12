@@ -6,6 +6,8 @@ You lead the rebels; the Romans march on whatever they can see.
     cargo run -p betar-app
     cargo run -p betar-app -- --scenario beth-horon
 
+On Linux it opens through X11 (XWayland), where presenting frames does not stall as it can under Wayland; `BETAR_WAYLAND=1` keeps the native Wayland window.
+
 The second is a three-month puzzle: destroy a supply train in the pass of Beth Horon. It can also be chosen from the opening dialog.
 
 | | |

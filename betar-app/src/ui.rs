@@ -20,9 +20,9 @@ use bevy_egui::{
 
 const INK: Color32 = Color32::from_rgb(0x3a, 0x28, 0x1a);
 const FADED: Color32 = Color32::from_rgb(0x7d, 0x66, 0x4c);
-const PAPER: Color32 = Color32::from_rgb(0xf4, 0xe8, 0xcd);
-const ROMAN: Color32 = Color32::from_rgb(0xa4, 0x22, 0x1a);
-const JUDEAN: Color32 = Color32::from_rgb(0x1f, 0x4a, 0x94);
+const PAPER: Color32 = Color32::from_rgb(0xe9, 0xdf, 0xc8);
+const ROMAN: Color32 = Color32::from_rgb(0x96, 0x26, 0x1c);
+const JUDEAN: Color32 = Color32::from_rgb(0x2a, 0x45, 0x78);
 const EDGE: Color32 = Color32::from_rgb(0xb0, 0x92, 0x62);
 
 fn holder_look(holder: Holder) -> (&'static str, Color32) {
@@ -113,9 +113,9 @@ fn style(mut commands: Commands, mut contexts: EguiContexts, mut frames: Local<u
         s.spacing.scroll.fade.strength = 0.0;
         let w = &mut s.visuals.widgets;
         for (v, fill) in [
-            (&mut w.inactive, Color32::from_rgb(0xe6, 0xd3, 0xa8)),
-            (&mut w.hovered, Color32::from_rgb(0xf7, 0xdf, 0x9c)),
-            (&mut w.active, Color32::from_rgb(0xdd, 0xb9, 0x66)),
+            (&mut w.inactive, Color32::from_rgb(0xdb, 0xcd, 0xab)),
+            (&mut w.hovered, Color32::from_rgb(0xe9, 0xd8, 0xa8)),
+            (&mut w.active, Color32::from_rgb(0xcf, 0xb3, 0x76)),
         ] {
             v.weak_bg_fill = fill;
             v.bg_fill = fill;

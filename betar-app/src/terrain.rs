@@ -32,7 +32,16 @@ fn noise(x: f32, z: f32) -> f32 {
     top * (1.0 - v) + bot * v
 }
 
+/// The old map turns the coast toward Egypt at Gaza, level with Jerusalem;
+/// truly it runs on south-southwest past Gaza, and turns only at Raphia. So
+/// the coast below Caesarea, and the old map with it, is drawn out southward.
+/// The same as `southward` in `air.wesl`.
+fn southward(z: f32) -> f32 {
+    z - 18.0 * smooth(-16.0, 24.0, z)
+}
+
 pub fn coast(z: f32) -> f32 {
+    let z = southward(z);
     let s = z / 2.0;
     // Bays and headlands, but leave the harbor of Caesarea where it is.
     let wild = smooth(2.5, 8.0, (s + 10.0).abs());
@@ -93,6 +102,14 @@ pub fn jordan(z: f32) -> f32 {
 const JORDAN_MOUTH: f32 = -5.2;
 const JORDAN_SOURCE: f32 = -70.0;
 
+/// How far the Jordan reaches to either side of its middle: narrow in the
+/// gorges, wider in the flats, and widest where it spreads into the Dead Sea.
+fn jordan_wide(z: f32) -> f32 {
+    0.2 + 0.24 * noise(z * 0.3, 77.0)
+        + 0.1 * noise(z * 0.9, 13.0)
+        + 0.35 * smooth(-11.0, JORDAN_MOUTH, z)
+}
+
 pub fn jordan_level(z: f32) -> f32 {
     DEAD_SEA_LEVEL + 0.75 * smooth(JORDAN_MOUTH, -20.0, z)
 }
@@ -110,14 +127,6 @@ fn wander(x: f32, z: f32) -> f32 {
     12.0 * (noise(x * 0.06 + 7.0, z * 0.08) - 0.5)
         + 5.0 * (noise(x * 0.2, z * 0.2 + 31.0) - 0.5)
         + 1.5 * (noise(x * 0.6, z * 0.6 + 3.0) - 0.5)
-}
-
-/// The middle of the aqueduct that follows the coast north from Caesarea.
-pub fn aqueduct(z: f32) -> f32 {
-    let t = smooth(-22.0, -34.0, z);
-    // Cut across the smaller bays.
-    let bend = (-4..=4).map(|k| coast(z + 2.0 * k as f32)).sum::<f32>() / 9.0 + 4.0;
-    -26.9 * (1.0 - t) + bend * t
 }
 
 /// Center and ground height of a region.
@@ -209,7 +218,10 @@ fn open_height(x: f32, z: f32) -> f32 {
     h += (-0.7 - h) * (1.0 - smooth(0.8, 1.2, g));
     let off = near_jordan(x, z);
     if off < 4.0 {
-        let bed = jordan_level(z) + 0.12 - 0.5 * (1.0 - smooth(0.3, 1.0, off));
+        let k = jordan_wide(z) / 0.45;
+        // Never below the Dead Sea, whose water would show in the bed.
+        let bed = (jordan_level(z) + 0.12 - 0.5 * (1.0 - smooth(0.3 * k, 1.0 * k, off)))
+            .max(DEAD_SEA_LEVEL + 0.03);
         h = h.min(h + (bed - h) * (1.0 - smooth(0.9, 4.0, off)));
     }
     let s = dead_sea(x, z);
@@ -288,13 +300,15 @@ fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
 
-const SEABED: Rgb = [0.72, 0.70, 0.50];
-const BEACH: Rgb = [0.96, 0.87, 0.63];
-const DESERT: Rgb = [0.93, 0.75, 0.40];
-const OCHRE: Rgb = [0.83, 0.61, 0.31];
-const ROCK: Rgb = [0.70, 0.55, 0.40];
-const GRASS: Rgb = [0.56, 0.68, 0.28];
-const LUSH: Rgb = [0.33, 0.56, 0.22];
+const SEABED: Rgb = [0.50, 0.50, 0.43];
+const BEACH: Rgb = [0.84, 0.79, 0.67];
+const DESERT: Rgb = [0.71, 0.66, 0.55];
+const OCHRE: Rgb = [0.60, 0.52, 0.41];
+const ROCK: Rgb = [0.58, 0.55, 0.50];
+const GRASS: Rgb = [0.60, 0.58, 0.40];
+const LUSH: Rgb = [0.38, 0.43, 0.27];
+/// The red clay of the hills, where the scrub is thin.
+const TERRA_ROSSA: Rgb = [0.56, 0.40, 0.31];
 
 fn color(p: Vec3, steep: f32) -> Rgb {
     let d = inland(p.x, p.z);
@@ -309,8 +323,15 @@ fn color(p: Vec3, steep: f32) -> Rgb {
     let g = lushness(p.x, p.z);
     let green = mix(GRASS, LUSH, smooth(0.5, 0.95, g));
     let land = mix(dry, green, smooth(0.15, 0.55, g));
+    // Bare clay shows through in patches, most where the scrub is thin.
+    let clay = noise(p.x * 0.45 + 70.0, p.z * 0.45) * (1.0 - 0.6 * smooth(0.6, 1.0, g));
+    let land = mix(
+        land,
+        TERRA_ROSSA,
+        0.55 * smooth(0.55, 0.8, clay) * smooth(0.05, 0.3, g),
+    );
     let land = mix(land, ROCK, smooth(0.45, 1.5, steep));
-    let land = mix(land, [0.95, 0.92, 0.84], salt);
+    let land = mix(land, [0.84, 0.83, 0.78], salt);
     mix(
         SEABED,
         mix(BEACH, land, smooth(0.5, 1.5, d)),
@@ -436,7 +457,7 @@ fn normal(x: f32, z: f32) -> Vec3 {
 fn lit(color: Rgb, x: f32, z: f32) -> Rgb {
     let sun = between(&relief().sun, x, z);
     // What is left in the shade is bluer.
-    let shade = [0.52, 0.56, 0.66];
+    let shade = [0.40, 0.41, 0.47];
     std::array::from_fn(|i| color[i] * (shade[i] + (1.0 - shade[i]) * sun))
 }
 
@@ -504,12 +525,25 @@ pub fn road(a: RegionId, b: RegionId) -> Vec<Vec2> {
         .collect()
 }
 
+/// The road or track from one place to the next, in the direction of travel.
+pub fn way(from: RegionId, to: RegionId) -> Option<Vec<Vec2>> {
+    ROADS.iter().chain(&TRACKS).find_map(|&(a, b)| {
+        if (a, b) == (from, to) {
+            Some(road(a, b))
+        } else if (b, a) == (from, to) {
+            Some(road(a, b).into_iter().rev().collect())
+        } else {
+            None
+        }
+    })
+}
+
 /// The roads, and fainter and narrower, the hill tracks.
 pub fn roads_mesh() -> Mesh {
     const ACROSS: [f32; 5] = [-0.18, -0.09, 0.0, 0.09, 0.18];
     let mut lp = Lp::default();
-    let links = ROADS.iter().map(|&l| (l, 1.0, [0.86, 0.79, 0.66]));
-    let tracks = TRACKS.iter().map(|&l| (l, 0.45, [0.80, 0.70, 0.55]));
+    let links = ROADS.iter().map(|&l| (l, 1.0, [0.71, 0.66, 0.57]));
+    let tracks = TRACKS.iter().map(|&l| (l, 0.45, [0.64, 0.58, 0.48]));
     for ((a, b), narrow, color) in links.chain(tracks) {
         let mut last: Option<Vec<u32>> = None;
         for w in road(a, b).windows(2) {
@@ -544,19 +578,54 @@ pub fn roads_mesh() -> Mesh {
     lp.build()
 }
 
-/// The water of the Jordan.
+/// The water of the Jordan, the color of the seas it joins, and gone where it
+/// meets them. Its uv holds how far downstream (x) and how far across, -1..1 (y).
 pub fn jordan_mesh() -> Mesh {
-    let mut lp = Lp::default();
-    let long = JORDAN_SOURCE - JORDAN_MOUTH;
-    lp.surface((400, 2), Vec3::Y * -50.0, [0.25, 0.60, 0.66], |t, w| {
-        let z = JORDAN_MOUTH + long * t;
-        let wide = 0.55 + 0.25 * noise(z * 0.4, 77.0);
-        let x = jordan(z) + (2.0 * w - 1.0) * wide;
-        // Dive out of sight where the sea takes over.
-        let dive = 1.5 * (smooth(-8.0, JORDAN_MOUTH, z) + smooth(-67.0, JORDAN_SOURCE, z));
-        Vec3::new(x, jordan_level(z) - 0.02 - dive, z)
-    });
-    lp.build()
+    const ROWS: usize = 500;
+    const ACROSS: usize = 4;
+    let long = JORDAN_MOUTH - JORDAN_SOURCE;
+    let (mut pos, mut colors, mut uvs, mut idx) = (vec![], vec![], vec![], vec![]);
+    let mut down = 0.0;
+    let mut last = Vec2::new(jordan(JORDAN_SOURCE), JORDAN_SOURCE);
+    for i in 0..=ROWS {
+        let z = JORDAN_SOURCE + long * i as f32 / ROWS as f32;
+        let mid = Vec2::new(jordan(z), z);
+        down += mid.distance(last);
+        last = mid;
+        let wide = jordan_wide(z);
+        // Into the open water, it fades away rather than ending.
+        let open = (dead_sea(mid.x, mid.y) - 1.05).min(galilee(mid.x, mid.y) - 1.12);
+        let shown = smooth(0.0, 0.16, open);
+        for j in 0..=ACROSS {
+            let w = 2.0 * j as f32 / ACROSS as f32 - 1.0;
+            let x = mid.x + w * wide;
+            // Over the Dead Sea's own water where they meet.
+            pos.push([x, (jordan_level(z) - 0.02).max(DEAD_SEA_LEVEL + 0.06), z]);
+            colors.push(
+                Color::srgba(0.30, 0.40, 0.40, 0.85 * shown)
+                    .to_linear()
+                    .to_f32_array(),
+            );
+            uvs.push([down, w]);
+        }
+    }
+    let row = ACROSS as u32 + 1;
+    for i in 0..ROWS as u32 {
+        for j in 0..ACROSS as u32 {
+            let a = i * row + j;
+            idx.extend([a, a + row, a + 1, a + 1, a + row, a + row + 1]);
+        }
+    }
+    let normals = vec![[0.0, 1.0, 0.0]; pos.len()];
+    Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_indices(bevy::mesh::Indices::U32(idx))
 }
 
 fn on_road(p: Vec2, roads: &[Vec<Vec2>]) -> bool {
@@ -594,9 +663,8 @@ pub fn scatter() -> Vec<Scatter> {
             continue;
         }
         let by_river = near_jordan(x, z) < 1.0 || galilee(x, z) < 1.25;
-        let by_arches = (-47.0..-21.0).contains(&z) && (x - aqueduct(z)).abs() < 0.5;
         let d = inland(x, z);
-        if d < 1.0 || dead_sea(x, z) < 1.14 || by_river || by_arches {
+        if d < 1.0 || dead_sea(x, z) < 1.14 || by_river {
             continue;
         }
         let p2 = Vec2::new(x, z);
@@ -664,7 +732,7 @@ pub fn scatter() -> Vec<Scatter> {
     })
 }
 
-const BARK: Rgb = [0.45, 0.33, 0.22];
+const BARK: Rgb = [0.36, 0.29, 0.23];
 
 pub fn cypress(l: &mut Lp) {
     l.swaying(Vec3::Y * 0.25, |l| {
@@ -679,7 +747,7 @@ pub fn cypress(l: &mut Lp) {
                 (0.05, 0.92),
                 (0.0, 1.06),
             ],
-            [0.18, 0.40, 0.21],
+            [0.17, 0.25, 0.17],
         );
     });
 }
@@ -690,13 +758,13 @@ pub fn olive(l: &mut Lp, seed: u32) {
         l.blob(
             Vec3::new(0.0, 0.38, 0.0),
             Vec3::new(0.25, 0.18, 0.25),
-            [0.46, 0.57, 0.32],
+            [0.42, 0.46, 0.34],
             seed,
         );
         l.blob(
             Vec3::new(0.13, 0.47, 0.06),
             Vec3::splat(0.15),
-            [0.52, 0.63, 0.36],
+            [0.50, 0.53, 0.41],
             seed + 1,
         );
     });
@@ -707,7 +775,7 @@ pub fn bush(l: &mut Lp, seed: u32) {
         l.blob(
             Vec3::Y * 0.1,
             Vec3::new(0.2, 0.15, 0.2),
-            [0.35, 0.58, 0.24],
+            [0.33, 0.39, 0.24],
             seed,
         );
     });
@@ -730,7 +798,7 @@ pub fn palm(l: &mut Lp, seed: u32) {
             let a = i as f32 * 0.785 + hash(seed + 3);
             let dir = Vec3::new(a.cos(), 0.0, a.sin());
             let side = Vec3::new(-a.sin(), 0.0, a.cos());
-            let c = [0.30, 0.60 - 0.1 * (i % 2) as f32, 0.22];
+            let c = [0.33, 0.43 - 0.06 * (i % 2) as f32, 0.25];
             l.cloth((5, 2), Vec3::Y * -50.0, c, |t, w| {
                 let w = 2.0 * w - 1.0;
                 let wide = 0.08 * (t.sqrt() * std::f32::consts::PI).sin().max(0.0);
@@ -741,14 +809,14 @@ pub fn palm(l: &mut Lp, seed: u32) {
         l.blob(
             p - Vec3::Y * 0.05,
             Vec3::splat(0.06),
-            [0.70, 0.38, 0.12],
+            [0.52, 0.32, 0.16],
             seed,
         ); // dates
     });
 }
 
 pub fn rocks(l: &mut Lp, seed: u32) {
-    let c = mix(ROCK, [0.86, 0.72, 0.52], hash(seed));
+    let c = mix(ROCK, [0.66, 0.63, 0.57], hash(seed));
     let k = 0.5 + hash(seed + 5);
     l.blob(Vec3::Y * 0.06, Vec3::new(0.25, 0.2, 0.2) * k, c, seed);
     l.blob(
@@ -770,7 +838,7 @@ fn scrub(l: &mut Lp, seed: u32) {
     l.blob(
         Vec3::Y * 0.04,
         Vec3::new(0.11, 0.07, 0.11),
-        [0.62, 0.60, 0.32],
+        [0.52, 0.50, 0.36],
         seed,
     );
 }

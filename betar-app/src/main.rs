@@ -16,6 +16,16 @@ use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
 
 fn main() {
+    // Under Wayland (seen with KWin on an AMD iGPU), presenting a frame now and
+    // then stalls for a tenth of a second or more, and the screen can flash
+    // black. Through XWayland it does not, so go that way unless told
+    // otherwise: BETAR_WAYLAND=1 keeps the native Wayland window.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("BETAR_WAYLAND").is_none() {
+        // SAFETY: the first thing the program does, before any other thread
+        // exists that could read the environment.
+        unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
+    }
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {

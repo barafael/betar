@@ -9,6 +9,7 @@ use betar_rules::RegionId;
 use bevy::{
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
     prelude::*,
+    render::view::ColorGrading,
     window::PrimaryWindow,
 };
 use bevy_egui::EguiContexts;
@@ -18,7 +19,7 @@ pub struct CameraPlugin;
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn)
-            .add_systems(Update, (steer, pick, jolt));
+            .add_systems(Update, (steer, pick, jolt, wear));
     }
 }
 
@@ -48,12 +49,67 @@ fn spawn(mut commands: Commands) {
             shown: None,
             shake: 0.0,
         },
+        grade(0.0),
         DistanceFog {
             // Tone mapping darkens fog but not the sky behind it.
             color: (HAZE.to_linear() * 2.3).with_alpha(1.0).into(),
             ..default()
         },
     ));
+}
+
+/// A war-worn country, not a postcard: the sun bleaches what it hits, the
+/// shadows sink into warm grey, and nothing is quite as green as it would be.
+/// The longer the war, `0..1`, the more the color drains out of it.
+fn grade(war: f32) -> ColorGrading {
+    use bevy::render::view::{ColorGradingGlobal, ColorGradingSection};
+    ColorGrading {
+        global: ColorGradingGlobal {
+            exposure: -0.38 - 0.12 * war,
+            post_saturation: 0.88 - 0.22 * war,
+            ..default()
+        },
+        shadows: ColorGradingSection {
+            saturation: 0.80 - 0.2 * war,
+            contrast: 1.12 + 0.06 * war,
+            lift: -0.01 - 0.01 * war,
+            ..default()
+        },
+        midtones: ColorGradingSection {
+            saturation: 0.92,
+            contrast: 1.2,
+            ..default()
+        },
+        highlights: ColorGradingSection {
+            saturation: 0.72,
+            gain: 0.96,
+            ..default()
+        },
+    }
+}
+
+/// How far the war has gone, 0..1, by the fighting so far.
+fn war(clashes: usize) -> f32 {
+    1.0 - (-(clashes as f32) / 24.0).exp()
+}
+
+/// The country wears down as the fighting goes on.
+fn wear(
+    session: Res<Session>,
+    time: Res<Time>,
+    mut grading: Single<&mut ColorGrading, With<View>>,
+    mut shown: Local<f32>,
+) {
+    let goal = war(session.state.clashes.len());
+    if *shown == goal {
+        return;
+    }
+    shown.smooth_nudge(&goal, 0.8, time.delta_secs());
+    // A new game starts fresh at once.
+    if goal < *shown || (goal - *shown).abs() < 0.001 {
+        *shown = goal;
+    }
+    **grading = grade(*shown);
 }
 
 // Bevy systems take what they need as arguments.

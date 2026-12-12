@@ -12,7 +12,7 @@ use bevy::{
 };
 use std::f32::consts::PI;
 
-pub const HAZE: Color = Color::srgb(0.80, 0.85, 0.86);
+pub const HAZE: Color = Color::srgb(0.74, 0.73, 0.69);
 
 pub struct ScenePlugin;
 
@@ -20,8 +20,8 @@ impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(ClearColor(HAZE))
             .insert_resource(GlobalAmbientLight {
-                color: Color::srgb(0.86, 0.90, 1.0),
-                brightness: 550.0,
+                color: Color::srgb(0.84, 0.85, 0.90),
+                brightness: 420.0,
                 ..default()
             })
             .add_systems(Startup, setup)
@@ -43,6 +43,7 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<AirMaterial>>,
     paint: Res<Paint>,
+    clean: Res<air::Clean>,
     old_map: Res<air::OldMap>,
 ) {
     commands.spawn((
@@ -109,23 +110,33 @@ fn setup(
             ..default()
         },
     ));
+    let river = materials.add(air::material(
+        Kind::River,
+        &old_map,
+        StandardMaterial {
+            alpha_mode: AlphaMode::Blend,
+            perceptual_roughness: 0.25,
+            reflectance: 0.4,
+            ..default()
+        },
+    ));
     commands.spawn((
         Mesh3d(meshes.add(terrain::jordan_mesh())),
-        MeshMaterial3d(water.clone()),
+        MeshMaterial3d(river),
         bevy::light::NotShadowCaster,
     ));
-    let med = sea((-104.0, 0.0), (-122.0, 46.0), 1.2, SWELL, |x, z| {
+    let med = sea((-104.0, 0.0), (-122.0, 66.0), 1.2, SWELL, |x, z| {
         let offshore = -terrain::inland(x, z);
         let t = (offshore / 13.0).clamp(0.0, 1.0);
         let color = Color::srgba(
-            0.20 - 0.14 * t,
-            0.72 - 0.34 * t,
-            0.76 - 0.14 * t,
+            0.30 - 0.20 * t,
+            0.46 - 0.24 * t,
+            0.46 - 0.16 * t,
             0.62 + 0.38 * t,
         );
         (color, offshore)
     });
-    let calm = |_: f32, _: f32| (Color::srgba(0.22, 0.60, 0.68, 0.8), CALM);
+    let calm = |_: f32, _: f32| (Color::srgba(0.30, 0.40, 0.40, 0.85), CALM);
     let salt = sea((22.0, 50.0), (-18.0, 52.0), 1.5, 0.02, calm);
     let g = terrain::galilee_pos();
     let (xs, zs) = ((g.x - 7.5, g.x + 7.5), (g.y - 11.0, g.y + 11.0));
@@ -148,7 +159,7 @@ fn setup(
     let mut launch = |x: f32, z: f32, ship_: Ship| {
         commands.spawn((
             Mesh3d(ship.clone()),
-            MeshMaterial3d(paint.0.clone()),
+            MeshMaterial3d(clean.0.clone()),
             Transform::from_xyz(x, 0.0, z).with_scale(Vec3::splat(terrain::BUILD)),
             ship_,
         ));
@@ -164,7 +175,7 @@ fn setup(
             },
         );
     }
-    for (off, z, speed) in [(13.0, -8.0, 0.5), (20.0, -2.0, 0.4), (16.0, -45.0, -0.45)] {
+    for (off, z, speed) in [(13.0, -8.0, 0.22), (20.0, -2.0, 0.18), (16.0, -45.0, -0.2)] {
         let x = terrain::coast(z) - off;
         launch(
             x,
@@ -184,8 +195,8 @@ const SWELL: f32 = 0.09;
 const CALM: f32 = 999.0;
 
 /// A sheet of water for the shader to wave. Its uv holds how far offshore each
-/// point lies, for the breakers, and how high the swell runs. `look` gives the
-/// color and the distance offshore.
+/// point lies, for the breakers, and how high the swell runs; its second uv,
+/// which way is out to sea. `look` gives the color and the distance offshore.
 fn sea(
     (x0, x1): (f32, f32),
     (z0, z1): (f32, f32),
@@ -197,6 +208,7 @@ fn sea(
     let mut flat = vec![];
     let mut colors = vec![];
     let mut uvs = vec![];
+    let mut seaward = vec![];
     for i in 0..=nx {
         for j in 0..=nz {
             let (x, z) = (x0 + i as f32 * step, z0 + j as f32 * step);
@@ -204,6 +216,12 @@ fn sea(
             let (color, offshore) = look(x, z);
             colors.push(color.to_linear().to_f32_array());
             uvs.push([offshore, swell]);
+            let h = 0.5;
+            let out = -Vec2::new(
+                terrain::inland(x + h, z) - terrain::inland(x - h, z),
+                terrain::inland(x, z + h) - terrain::inland(x, z - h),
+            );
+            seaward.push(out.normalize_or(Vec2::NEG_X).to_array());
         }
     }
     let mut idx = vec![];
@@ -227,6 +245,7 @@ fn sea(
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, seaward)
     .with_inserted_indices(Indices::U32(idx))
 }
 
@@ -255,8 +274,8 @@ fn bob(time: Res<Time>, mut ships: Query<(&Ship, &mut Transform)>) {
         let p = tf.translation;
         tf.translation.y = SWELL * air::swell(p.x, p.z, t);
         tf.rotation = Quat::from_rotation_y(yaw)
-            * Quat::from_rotation_x(0.06 * (t * 1.1 + p.x).sin())
-            * Quat::from_rotation_z(0.04 * (t * 0.9 + p.z).sin());
+            * Quat::from_rotation_x(0.06 * (t * 0.5 + p.x).sin())
+            * Quat::from_rotation_z(0.04 * (t * 0.4 + p.z).sin());
     }
 }
 
@@ -264,7 +283,7 @@ fn bob(time: Res<Time>, mut ships: Query<(&Ship, &mut Transform)>) {
 fn ship_mesh() -> Mesh {
     let mut l = Lp::default();
     let v = Vec3::new;
-    let wood = [0.50, 0.33, 0.18];
+    let wood = [0.38, 0.29, 0.21];
     // The hull swells amidships and sweeps up to bow and stern.
     let wide = |x: f32| 0.23 * (1.0 - x * x).max(0.0).sqrt();
     let rail = |x: f32| 0.15 + 0.22 * x.powi(4);
@@ -278,11 +297,11 @@ fn ship_mesh() -> Mesh {
         )
     };
     l.surface((24, 12), v(0., 0.3, 0.), wood, hull);
-    l.surface((24, 1), v(0., -1., 0.), [0.60, 0.43, 0.26], |u, t| {
+    l.surface((24, 1), v(0., -1., 0.), [0.48, 0.38, 0.28], |u, t| {
         let x = 2.0 * u - 1.0;
         v(0.95 * x, rail(x) - 0.01, wide(x) * (2.0 * t - 1.0))
     });
-    l.cuboid(v(-0.4, 0.14, 0.0), v(0.25, 0.14, 0.24), [0.72, 0.52, 0.3]);
+    l.cuboid(v(-0.4, 0.14, 0.0), v(0.25, 0.14, 0.24), [0.55, 0.44, 0.32]);
     l.frustum(v(0.05, 0.1, 0.0), 0.03, 0.02, 1.0, wood);
     l.cuboid(v(0.05, 1.0, 0.0), v(0.03, 0.03, 0.8), wood);
     // A sail bellied by the wind, with a red stripe.
@@ -295,10 +314,10 @@ fn ship_mesh() -> Mesh {
         )
     };
     let far = Vec3::X * 50.0;
-    let cream = [0.93, 0.88, 0.76];
+    let cream = [0.78, 0.74, 0.65];
     for (y0, y1, c) in [
         (0.0, 0.4, cream),
-        (0.4, 0.62, [0.72, 0.18, 0.14]),
+        (0.4, 0.62, [0.52, 0.18, 0.14]),
         (0.62, 1.0, cream),
     ] {
         l.cloth((12, 4), far, c, |t, y| sail(t, y0 + (y1 - y0) * y));

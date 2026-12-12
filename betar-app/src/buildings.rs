@@ -4,20 +4,20 @@
 //! generations before the revolt. Jerusalem shows its ruined platform.
 
 use crate::lowpoly::{Lp, Rgb, hash};
-use crate::terrain::{BUILD, aqueduct, bush, cypress, ground, olive, palm, region_pos, rocks};
+use crate::terrain::{bush, cypress, ground, olive, palm, rocks};
 use betar_rules::RegionId;
 use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-const LIMESTONE: Rgb = [0.93, 0.86, 0.72];
-const MARBLE: Rgb = [0.97, 0.95, 0.90];
-const MUDBRICK: Rgb = [0.85, 0.70, 0.49];
-const WALL: Rgb = [0.84, 0.75, 0.58];
-const TILE: Rgb = [0.78, 0.36, 0.22];
+const LIMESTONE: Rgb = [0.79, 0.75, 0.67];
+const MARBLE: Rgb = [0.86, 0.84, 0.80];
+const MUDBRICK: Rgb = [0.65, 0.56, 0.44];
+const WALL: Rgb = [0.70, 0.65, 0.56];
+const TILE: Rgb = [0.50, 0.34, 0.27];
 const DARK: Rgb = [0.22, 0.16, 0.12];
-const WOOD: Rgb = [0.48, 0.33, 0.20];
-const POOL: Rgb = [0.25, 0.66, 0.74];
-const LEATHER: Rgb = [0.72, 0.50, 0.32];
+const WOOD: Rgb = [0.38, 0.30, 0.22];
+const POOL: Rgb = [0.27, 0.40, 0.40];
+const LEATHER: Rgb = [0.55, 0.42, 0.31];
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
@@ -116,7 +116,7 @@ fn temple(l: &mut Lp) {
         let d = 0.08 * i as f32;
         l.cuboid(v(0., -0.1, 1.09 + d), v(1.0, 0.36 - d, 0.1), LIMESTONE);
     }
-    l.cuboid(v(0., 0.3, -0.15), v(0.8, 0.75, 1.3), [0.95, 0.89, 0.79]);
+    l.cuboid(v(0., 0.3, -0.15), v(0.8, 0.75, 1.3), [0.82, 0.79, 0.72]);
     l.cuboid(v(0., 0.3, 0.51), v(0.26, 0.5, 0.02), DARK);
     for i in 0..6 {
         let x = -0.62 + 0.248 * i as f32;
@@ -184,33 +184,6 @@ fn gate(l: &mut Lp, p: Vec3, yaw: f32) {
     );
 }
 
-/// One arch of an aqueduct: two piers, the curve, and the channel above.
-fn arch(l: &mut Lp, p: Vec3, w: f32, h: f32) {
-    let (pier, depth) = (0.14, 0.2);
-    l.at(Transform::from_translation(p), |l| {
-        for z in [-w / 2., w / 2.] {
-            l.cuboid(v(0., -0.6, z), v(depth, h + 0.6, pier), LIMESTONE);
-        }
-        let r = w / 2. - pier / 2.;
-        let top = h + 0.06;
-        for i in 0..14 {
-            let q = |k: usize| {
-                let a = PI * k as f32 / 14.0;
-                (-a.cos() * r, h - r + a.sin() * r)
-            };
-            let ((z0, y0), (z1, y1)) = (q(i), q(i + 1));
-            let x = depth / 2.;
-            l.hexa(
-                [v(-x, y0, z0), v(x, y0, z0), v(x, y1, z1), v(-x, y1, z1)],
-                [v(-x, top, z0), v(x, top, z0), v(x, top, z1), v(-x, top, z1)],
-                LIMESTONE,
-            );
-        }
-        l.cuboid(v(0., top, 0.), v(depth + 0.06, 0.1, w), WALL);
-        l.cuboid(v(0., top + 0.08, 0.), v(0.1, 0.04, w), POOL);
-    });
-}
-
 /// A half-round theater, open toward +z.
 fn theater(l: &mut Lp) {
     for tier in 0..6 {
@@ -233,7 +206,7 @@ fn theater(l: &mut Lp) {
 
 fn caesarea(l: &mut Lp) {
     // Pavement that frays into the surrounding fields.
-    l.surface((64, 12), Vec3::Y * -50.0, [0.88, 0.82, 0.70], |u, t| {
+    l.surface((64, 12), Vec3::Y * -50.0, [0.74, 0.70, 0.62], |u, t| {
         let a = TAU * u;
         let r =
             2.35 + 0.22 * (3.0 * a + 0.5).sin() + 0.14 * (5.0 * a).sin() + 0.08 * (9.0 * a).sin();
@@ -260,7 +233,7 @@ fn caesarea(l: &mut Lp) {
     }
     // Sebastos: the harbor moles and the lighthouse.
     let mut mole = |x: f32, z: f32, w: f32, d: f32| {
-        l.cuboid(v(x, -1.6, z), v(w, 1.6, d), [0.80, 0.74, 0.62]);
+        l.cuboid(v(x, -1.6, z), v(w, 1.6, d), [0.68, 0.64, 0.56]);
     };
     mole(-4.1, -2.0, 3.6, 0.45);
     mole(-5.8, -0.9, 0.5, 2.6);
@@ -269,7 +242,7 @@ fn caesarea(l: &mut Lp) {
         l.blob(
             v(-6.2, -0.45, -2.2 + 0.35 * i as f32),
             Vec3::splat(0.25),
-            [0.66, 0.58, 0.46],
+            [0.54, 0.50, 0.43],
             i,
         );
     }
@@ -283,24 +256,6 @@ fn caesarea(l: &mut Lp) {
     l.frustum(p + Vec3::Y * 0.8, 0.18, 0.14, 0.6, MARBLE);
     l.frustum(p + Vec3::Y * 1.4, 0.2, 0.2, 0.05, LIMESTONE);
     l.frustum(p + Vec3::Y * 1.45, 0.1, 0.0, 0.28, [1.0, 0.65, 0.2]);
-    // The aqueduct comes down the coast from the north.
-    for i in 0..48 {
-        let c = region_pos(RegionId::Caesarea);
-        let at = |k: f32| {
-            let z = c.z - 2.0 - 0.5 * k;
-            (v(aqueduct(z), 0., z) - v(c.x, 0., c.z)) / BUILD
-        };
-        let (p, q) = (at(i as f32 - 0.5), at(i as f32 + 0.5));
-        let mid = (p + q) / 2.0;
-        // The channel keeps its level while the ground under it rolls.
-        let t = Transform::from_translation(mid)
-            .with_rotation(Quat::from_rotation_y((q.x - p.x).atan2(q.z - p.z)));
-        let (gx, gz) = (c.x + mid.x * BUILD, c.z + mid.z * BUILD);
-        let low = ground(gx, gz).y.min(0.4) - 0.4;
-        l.at(t, |l| {
-            arch(l, v(0., low * 0.2, 0.), p.distance(q) + 0.03, 0.85)
-        });
-    }
 }
 
 /// Walls around a town, with a tower at each corner and one side broken by a gate.
@@ -344,7 +299,7 @@ fn jerusalem(l: &mut Lp) {
     // The ruined platform of the Temple.
     l.at(put(1.1, -0.6, 0.08), |l| {
         l.cuboid(v(0., -0.2, 0.), v(1.5, 0.62, 1.7), LIMESTONE);
-        l.cuboid(v(0., 0.42, 0.), v(1.35, 0.03, 1.55), [0.80, 0.72, 0.56]);
+        l.cuboid(v(0., 0.42, 0.), v(1.35, 0.03, 1.55), [0.64, 0.59, 0.50]);
         l.cuboid(v(0., 0.44, -0.1), v(0.7, 0.07, 0.8), LIMESTONE);
         for i in 0..7 {
             let h = [0.5, 0.2, 0.34, 0.1, 0.45, 0.15, 0.28][i];
@@ -408,13 +363,13 @@ fn jerusalem(l: &mut Lp) {
 fn betar(l: &mut Lp) {
     // Stepped farming terraces held by dry-stone walls.
     for (r, y, h) in [(2.35, -0.2, 0.45), (1.95, 0.25, 0.3), (1.55, 0.55, 0.3)] {
-        l.frustum(v(0., y, 0.), r, r - 0.06, h, [0.78, 0.67, 0.48]);
+        l.frustum(v(0., y, 0.), r, r - 0.06, h, [0.63, 0.57, 0.47]);
         l.frustum(
             v(0., y + h, 0.),
             r - 0.08,
             r - 0.12,
             0.02,
-            [0.54, 0.66, 0.28],
+            [0.47, 0.50, 0.32],
         );
     }
     for i in 0..26 {
@@ -482,14 +437,14 @@ fn shephelah(l: &mut Lp) {
                 continue;
             }
             let p = v(a.cos() * r + 0.1, 0.07, a.sin() * r - 0.2);
-            l.blob(p, v(0.11, 0.1, 0.11), [0.36, 0.58, 0.22], k);
+            l.blob(p, v(0.11, 0.1, 0.11), [0.34, 0.41, 0.24], k);
         }
     }
     for i in 0..7u32 {
         let c = if i % 2 == 0 {
-            [0.95, 0.80, 0.36]
+            [0.74, 0.66, 0.42]
         } else {
-            [0.88, 0.71, 0.28]
+            [0.68, 0.58, 0.36]
         };
         let r = 1.35 + 0.17 * i as f32;
         let (a0, a1) = (2.2 + 0.16 * hash(i + 5), 2.85 + 0.2 * hash(i + 11));
@@ -510,7 +465,7 @@ fn shephelah(l: &mut Lp) {
         l.blob(
             v(x, 0.05, z),
             v(1.0, 0.75, 0.9) * s,
-            [0.92, 0.86, 0.70],
+            [0.78, 0.74, 0.65],
             seed,
         );
         l.cuboid(
@@ -540,7 +495,7 @@ fn shephelah(l: &mut Lp) {
 }
 
 fn herodium(l: &mut Lp) {
-    let sand = [0.86, 0.66, 0.37];
+    let sand = [0.74, 0.65, 0.52];
     l.lathe(
         Vec3::ZERO,
         &[
@@ -567,7 +522,7 @@ fn herodium(l: &mut Lp) {
             l.frustum(p + Vec3::Y * 0.95, 0.3, 0.3, 0.07, WALL);
         }
         // The garden court.
-        l.frustum(v(0., 0.02, 0.), 0.8, 0.8, 0.06, [0.50, 0.64, 0.28]);
+        l.frustum(v(0., 0.02, 0.), 0.8, 0.8, 0.06, [0.44, 0.48, 0.31]);
         for i in 0..8 {
             let a = TAU * i as f32 / 8.0;
             column(l, v(a.cos() * 0.58, 0.08, a.sin() * 0.58), 0.35, 0.03);
@@ -600,7 +555,7 @@ fn herodium(l: &mut Lp) {
 
 fn ein_gedi(l: &mut Lp) {
     // The cliff and its waterfall.
-    let cliff = [0.74, 0.54, 0.36];
+    let cliff = [0.62, 0.55, 0.47];
     for (x, z, w, h, d) in [
         (-1.9, -2.2, 1.3, 2.3, 1.2),
         (-0.9, -2.5, 1.0, 1.9, 1.0),
@@ -618,7 +573,7 @@ fn ein_gedi(l: &mut Lp) {
             );
         });
     }
-    l.surface((16, 6), v(-1.1, -2., -4.), [0.75, 0.92, 0.97], |t, w| {
+    l.surface((16, 6), v(-1.1, -2., -4.), [0.62, 0.70, 0.70], |t, w| {
         let w = 2.0 * w - 1.0;
         let x = -1.15 + w * (0.13 + 0.07 * t);
         v(x, 1.75 - 1.75 * t * t, -2.0 + 0.8 * t.sqrt() - 0.06 * w * w)
@@ -645,7 +600,7 @@ fn ein_gedi(l: &mut Lp) {
     // The synagogue.
     l.at(put(0.2, 0.5, 0.15), |l| {
         l.cuboid(v(0., -0.1, 0.), v(1.0, 0.6, 0.7), LIMESTONE);
-        l.gable(v(0., 0.5, 0.), v(1.1, 0.22, 0.85), [0.83, 0.62, 0.38]);
+        l.gable(v(0., 0.5, 0.), v(1.1, 0.22, 0.85), [0.66, 0.54, 0.40]);
         for k in [-0.3, 0.0, 0.3] {
             l.cuboid(v(k, 0., 0.36), v(0.14, 0.32, 0.02), DARK);
         }
@@ -667,7 +622,7 @@ fn ein_gedi(l: &mut Lp) {
             l.blob(
                 v(a.cos() * r, 0.06, a.sin() * r),
                 Vec3::splat(0.07 + 0.03 * hash(k + 40)),
-                [0.40, 0.62, 0.30],
+                [0.37, 0.43, 0.28],
                 k,
             );
         }

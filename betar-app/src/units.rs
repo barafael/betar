@@ -1,11 +1,13 @@
 //! Fighters, legionaries, banners and the dust of battle.
 
-use crate::air::Paint;
+use crate::air::{Clean, Dust};
 use crate::lowpoly::{Lp, Rgb, hash};
-use crate::session::Session;
-use crate::terrain::{BUILD, ground, region_pos};
+use crate::session::{Marching, Session};
+use crate::terrain::{BUILD, ground, region_pos, way};
 use betar_rules::{ColumnId, Holder, Kind, RegionId};
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
+use std::collections::VecDeque;
 
 pub struct UnitsPlugin;
 
@@ -13,7 +15,16 @@ impl Plugin for UnitsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PreStartup, load).add_systems(
             Update,
-            (sync_regions, sync_columns, march, flutter, dust, float_dust),
+            (
+                sync_regions,
+                sync_columns,
+                march,
+                stand,
+                flutter,
+                dust,
+                float_dust,
+            )
+                .chain(),
         );
     }
 }
@@ -31,11 +42,11 @@ struct Figures {
 }
 
 const SKIN: Rgb = [0.72, 0.50, 0.35];
-const RED: Rgb = [0.74, 0.13, 0.10];
+const RED: Rgb = [0.58, 0.15, 0.11];
 const IRON: Rgb = [0.62, 0.64, 0.68];
-const GOLD: Rgb = [0.95, 0.75, 0.25];
-const BLUE: Rgb = [0.15, 0.30, 0.66];
-const WHITE: Rgb = [0.96, 0.94, 0.88];
+const GOLD: Rgb = [0.76, 0.60, 0.30];
+const BLUE: Rgb = [0.20, 0.28, 0.50];
+const WHITE: Rgb = [0.82, 0.79, 0.71];
 const SHAFT: Rgb = [0.40, 0.28, 0.17];
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
@@ -135,7 +146,7 @@ fn standard() -> Mesh {
 
 fn tunnel() -> Mesh {
     let mut l = Lp::default();
-    l.blob(v(0., 0.0, -0.1), v(0.55, 0.35, 0.35), [0.80, 0.68, 0.48], 4);
+    l.blob(v(0., 0.0, -0.1), v(0.55, 0.35, 0.35), [0.66, 0.59, 0.48], 4);
     l.cuboid(v(0., 0., 0.2), v(0.28, 0.24, 0.12), [0.10, 0.07, 0.05]);
     l.cuboid(v(0., 0.24, 0.2), v(0.38, 0.06, 0.16), SHAFT);
     l.build()
@@ -156,8 +167,6 @@ fn flag(cloth: Rgb, badge: Rgb) -> Mesh {
 }
 
 fn load(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
-    let mut puff = Lp::default();
-    puff.blob(Vec3::ZERO, Vec3::splat(0.25), [0.80, 0.70, 0.54], 3);
     commands.insert_resource(Figures {
         legionary: meshes.add(legionary()),
         wagon: meshes.add(wagon()),
@@ -166,7 +175,7 @@ fn load(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
         tunnel: meshes.add(tunnel()),
         flag_roman: meshes.add(flag(RED, GOLD)),
         flag_rebel: meshes.add(flag(WHITE, BLUE)),
-        puff: meshes.add(puff.build()),
+        puff: meshes.add(Sphere::new(0.45).mesh().ico(3).expect("few subdivisions")),
     });
 }
 
@@ -228,7 +237,7 @@ fn sync_regions(
     session: Res<Session>,
     mut commands: Commands,
     figures: Res<Figures>,
-    paint: Res<Paint>,
+    paint: Res<Clean>,
     old: Query<(Entity, &OfRegion)>,
     mut looks: Local<[Option<Look>; RegionId::COUNT]>,
 ) {
@@ -306,14 +315,35 @@ fn sync_regions(
 pub struct ColumnView {
     pub id: ColumnId,
     strength: i32,
-    goal: Vec2,
+    /// Where it last was told to be.
+    at: RegionId,
+    /// The way still to walk, the last point where it halts.
+    route: VecDeque<Vec2>,
+    walking: bool,
+}
+
+/// How fast a column walks, and turns.
+const MARCH: f32 = 2.0;
+const TURN: f32 = 2.2;
+
+/// The road from one place to another, without its ends inside either place,
+/// where the column has its own spot to walk to.
+fn route(from: RegionId, to: RegionId) -> Vec<Vec2> {
+    let Some(points) = way(from, to) else {
+        return vec![];
+    };
+    let (a, b) = (region_pos(from).xz(), region_pos(to).xz());
+    points
+        .into_iter()
+        .filter(|p| p.distance(a) > 2.4 && p.distance(b) > 2.4)
+        .collect()
 }
 
 fn sync_columns(
     session: Res<Session>,
     mut commands: Commands,
     figures: Res<Figures>,
-    paint: Res<Paint>,
+    paint: Res<Clean>,
     mut views: Query<(Entity, &mut ColumnView)>,
 ) {
     if !session.is_changed() {
@@ -331,7 +361,17 @@ fn sync_columns(
         let goal = spot(c.at, column_spot(c.at) + Vec2::new(0.75, -0.95) * before);
         let e = match views.iter_mut().find(|(_, w)| w.id == c.id) {
             Some((e, mut w)) => {
-                w.goal = goal;
+                if w.at != c.at {
+                    // Take the road there, from wherever it has got to.
+                    let road = route(w.at, c.at);
+                    w.route.extend(road);
+                    w.route.push_back(goal);
+                    w.at = c.at;
+                } else if let Some(last) = w.route.back_mut() {
+                    *last = goal;
+                } else {
+                    w.route.push_back(goal);
+                }
                 if w.strength == c.strength {
                     continue;
                 }
@@ -344,7 +384,9 @@ fn sync_columns(
                     ColumnView {
                         id: c.id,
                         strength: c.strength,
-                        goal,
+                        at: c.at,
+                        route: VecDeque::new(),
+                        walking: false,
                     },
                     Transform::from_translation(ground(goal.x, goal.y))
                         .with_scale(Vec3::splat(SCALE)),
@@ -382,26 +424,75 @@ fn sync_columns(
     }
 }
 
-fn march(time: Res<Time>, mut views: Query<(&ColumnView, &mut Transform)>) {
-    for (view, mut tf) in &mut views {
-        let here = tf.translation.xz();
-        let way = view.goal - here;
-        if way.length() < 0.02 {
-            continue;
+/// Columns walk their road at a steady pace, and wheel at a steady pace.
+fn march(
+    time: Res<Time>,
+    mut views: Query<(&mut ColumnView, &mut Transform)>,
+    mut marching: ResMut<Marching>,
+) {
+    let dt = time.delta_secs();
+    let mut any = false;
+    for (mut view, mut tf) in &mut views {
+        let mut here = tf.translation.xz();
+        let mut left = MARCH * dt;
+        let mut heading = None;
+        while let Some(&next) = view.route.front() {
+            let way = next - here;
+            let d = way.length();
+            if d > 1e-4 {
+                heading = Some(way / d);
+            }
+            if d > left {
+                here += way / d * left;
+                break;
+            }
+            here = next;
+            left -= d;
+            view.route.pop_front();
         }
-        // Brisk, but never longer than it takes to read what happened.
-        let speed = (way.length() * 1.6).clamp(1.5, 24.0);
-        let next = here + way.clamp_length_max(speed * time.delta_secs());
-        tf.translation = ground(next.x, next.y) + Vec3::Y * 0.02;
-        tf.translation.y += 0.03 * (time.elapsed_secs() * 14.0).sin().abs();
-        let face = Quat::from_rotation_y(way.x.atan2(way.y));
-        tf.rotation.smooth_nudge(&face, 8.0, time.delta_secs());
+        view.walking = heading.is_some();
+        any |= !view.route.is_empty();
+        tf.translation = ground(here.x, here.y) + Vec3::Y * 0.02;
+        if let Some(dir) = heading {
+            let face = Quat::from_rotation_y(dir.x.atan2(dir.y));
+            tf.rotation = tf.rotation.rotate_towards(face, TURN * dt);
+        }
+    }
+    marching.set_if_neq(Marching(any));
+}
+
+/// Each man of a column stands on the ground under him, not on the column's,
+/// and on the march steps along a little out of time with the next.
+fn stand(
+    time: Res<Time>,
+    views: Query<(&ColumnView, &Transform, &Children)>,
+    mut men: Query<&mut Transform, Without<ColumnView>>,
+) {
+    let t = time.elapsed_secs_wrapped();
+    for (view, tf, children) in &views {
+        for &child in children {
+            let Ok(mut man) = men.get_mut(child) else {
+                continue;
+            };
+            let flat = Vec3::new(man.translation.x, 0.0, man.translation.z);
+            let at = tf.transform_point(flat);
+            let step = if view.walking {
+                0.015
+                    * (t * 6.0 + 1.7 * man.translation.x + 2.3 * man.translation.z)
+                        .sin()
+                        .abs()
+            } else {
+                0.0
+            };
+            man.translation.y =
+                (ground(at.x, at.z).y + 0.02 + step - tf.translation.y) / tf.scale.y;
+        }
     }
 }
 
 fn flutter(time: Res<Time>, mut flags: Query<&mut Transform, With<Flag>>) {
     for mut tf in &mut flags {
-        let t = time.elapsed_secs() * 2.0 + tf.translation.x;
+        let t = time.elapsed_secs() * 0.9 + tf.translation.x;
         tf.rotation = Quat::from_rotation_y(-0.4 + 0.18 * t.sin());
     }
 }
@@ -417,7 +508,7 @@ fn dust(
     session: Res<Session>,
     mut commands: Commands,
     figures: Res<Figures>,
-    paint: Res<Paint>,
+    dust: Res<Dust>,
     mut seen: Local<usize>,
 ) {
     let clashes = &session.state.clashes;
@@ -430,7 +521,8 @@ fn dust(
             let h = |k: u32| hash(n as u32 * 997 + i * 13 + k) - 0.5;
             commands.spawn((
                 Mesh3d(figures.puff.clone()),
-                MeshMaterial3d(paint.0.clone()),
+                MeshMaterial3d(dust.0.clone()),
+                NotShadowCaster,
                 Transform::from_translation(base + v(h(0) * 3.2, 0.1, h(1) * 1.5)),
                 Puff {
                     age: -0.6 * (h(5) + 0.5),
@@ -447,7 +539,7 @@ fn float_dust(
     mut commands: Commands,
     mut puffs: Query<(Entity, &mut Puff, &mut Transform)>,
 ) {
-    const LIFE: f32 = 1.5;
+    const LIFE: f32 = 2.6;
     for (e, mut puff, mut tf) in &mut puffs {
         puff.age += time.delta_secs();
         if puff.age > LIFE {
@@ -456,7 +548,7 @@ fn float_dust(
         }
         let t = (puff.age / LIFE).max(0.0);
         if t > 0.0 {
-            tf.translation += puff.drift * time.delta_secs();
+            tf.translation += puff.drift * 0.55 * time.delta_secs();
         }
         tf.scale = Vec3::splat((t * std::f32::consts::PI).sin().max(0.0) * 1.3);
     }
