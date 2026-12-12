@@ -271,7 +271,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // with distance, where it would only shimmer.
     // Walls are drawn across their face instead, finer, since they are small:
     // blotched, and streaked where rain and soot ran down them.
-    @if(PAINT) {
+    @if(PAINT)
+    if air.world.w > 0.5 {
+        let lum = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
+        color = vec4(mix(color.rgb * 0.9, lum * vec3(1.10, 1.0, 0.84) * 0.9, 0.18), color.a);
+        pbr.material.base_color = color;
+    } else {
         var grime = 0.55 * fbm(p.xz * 0.4 + 7.0, 3) + 0.45 * fbm(p.xz * 2.2 + p.y * 0.7, 3);
         var grain = noise(p.xz * 9.0 + p.y * 5.0);
         let wall = 1.0 - smoothstep(0.35, 0.75, abs(pbr.N.y));

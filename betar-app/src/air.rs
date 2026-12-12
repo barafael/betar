@@ -56,7 +56,8 @@ impl Kind {
 struct AirUniform {
     clouds: [Vec4; CLOUDS.len()],
     waves: [Vec4; WAVES.len()],
-    /// The center (xy) and radius (z) of the world.
+    /// The center (xy) and radius (z) of the world; w is 1 on what moves,
+    /// which wears evenly, since noise fixed in the world would crawl over it.
     world: Vec4,
     /// Toward the sun.
     sun: Vec4,
@@ -242,7 +243,9 @@ fn make_paint(
             ..default()
         },
     );
-    commands.insert_resource(Clean(materials.add(paint.clone())));
+    let mut clean = paint.clone();
+    clean.extension.data.world.w = 1.0;
+    commands.insert_resource(Clean(materials.add(clean)));
     commands.insert_resource(Paint(materials.add(paint)));
     commands.insert_resource(Dust(materials.add(haze(Kind::Dust, &old_map, 25.0))));
 }

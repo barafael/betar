@@ -4,7 +4,8 @@
 //!           [--months 3] [--help-open] [--wait seconds]
 //!
 //! plays some months by itself, saves a screenshot, and exits. With `--bench` it
-//! first measures how fast it draws, as fast as it can.
+//! first measures how fast it draws, as fast as it can, and when it hitched:
+//! the frames that took over twice the median.
 
 use crate::camera::View;
 use crate::session::Session;
@@ -119,7 +120,7 @@ fn bench(
     started: Res<Started>,
     time: Res<Time<Real>>,
     mut launch: Local<Option<f32>>,
-    mut frames: Local<Vec<f32>>,
+    mut frames: Local<Vec<(f32, f32)>>,
     mut done: Local<bool>,
 ) {
     let now = started.0.elapsed().as_secs_f32();
@@ -127,14 +128,23 @@ fn bench(
     if now < launch + WARM_UP || *done {
         return;
     }
-    frames.push(time.delta_secs() * 1000.0);
+    frames.push((time.delta_secs() * 1000.0, now - launch));
     if now < launch + WARM_UP + MEASURE - 0.5 {
         return;
     }
     *done = true;
-    let mean = frames.iter().sum::<f32>() / frames.len() as f32;
-    frames.sort_by(f32::total_cmp);
-    let at = |q: f32| frames[((frames.len() - 1) as f32 * q) as usize];
+    let mut ms: Vec<f32> = frames.iter().map(|f| f.0).collect();
+    let mean = ms.iter().sum::<f32>() / ms.len() as f32;
+    ms.sort_by(f32::total_cmp);
+    let at = |q: f32| ms[((ms.len() - 1) as f32 * q) as usize];
+    let mut hitches: Vec<_> = frames.iter().filter(|f| f.0 > 2.0 * at(0.5)).collect();
+    let count = hitches.len();
+    hitches.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let worst: Vec<String> = hitches
+        .iter()
+        .take(6)
+        .map(|(d, t)| format!("{d:.0} ms at {t:.1} s"))
+        .collect();
     let memory = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     let memory = memory
         .lines()
@@ -147,4 +157,5 @@ fn bench(
         at(0.5),
         at(0.99),
     );
+    info!("BENCH {count} hitches; worst: {}", worst.join(", "));
 }

@@ -323,8 +323,8 @@ pub struct ColumnView {
 }
 
 /// How fast a column walks, and turns.
-const MARCH: f32 = 2.0;
-const TURN: f32 = 2.2;
+const MARCH: f32 = 2.4;
+const TURN: f32 = 2.6;
 
 /// The road from one place to another, without its ends inside either place,
 /// where the column has its own spot to walk to.
