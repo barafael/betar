@@ -689,8 +689,13 @@ fn chronicle(mut contexts: EguiContexts, session: Res<Session>) {
                     .show(ui, |ui| {
                         ui.set_width(380.0);
                         ui.spacing_mut().item_spacing.y = 2.0;
+                        let mut last = None;
                         for (month, line) in &session.state().log {
-                            ui.label(RichText::new(format!("{month}.  {line}")).size(15.0));
+                            if last != Some(*month) {
+                                last = Some(*month);
+                                ui.label(bold(format!("Month {month}"), 15.0).color(FADED));
+                            }
+                            ui.label(RichText::new(line).size(15.0));
                         }
                     });
             });
