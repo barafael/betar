@@ -5,6 +5,7 @@ mod bar;
 mod buildings;
 mod camera;
 mod dev;
+mod dialogs;
 mod film;
 mod hud;
 mod intent;
@@ -72,6 +73,7 @@ fn main() {
             labels::LabelsPlugin,
             hud::HudPlugin,
             bar::BarPlugin,
+            dialogs::DialogsPlugin,
             dev::DevPlugin,
             keys::KeysPlugin,
             film::FilmPlugin,
