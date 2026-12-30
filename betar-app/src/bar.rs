@@ -9,7 +9,6 @@ use crate::session::{Screen, Session};
 use crate::ui::{self, FADED, INK, JUDEAN, PAPER, ROMAN};
 use betar_rules::{Goal, MINT_COST, ORDERS, TARGET};
 use bevy::prelude::*;
-use bevy_egui::egui::Color32;
 
 pub struct BarPlugin;
 
@@ -42,8 +41,8 @@ fn spawn(mut commands: Commands) {
             border_radius: BorderRadius::all(Val::Px(6.0)),
             ..default()
         },
-        BackgroundColor(hud::color(PAPER.gamma_multiply(0.96))),
-        BorderColor::all(hud::color(ui::EDGE)),
+        BackgroundColor(PAPER.with_alpha(0.96)),
+        BorderColor::all(ui::EDGE),
     ));
     commands.spawn((
         End,
@@ -61,10 +60,10 @@ fn spawn(mut commands: Commands) {
 #[derive(Clone, PartialEq)]
 enum Bit {
     /// Bold, as the month and the values.
-    Bold(String, Color32, f32),
-    Plain(String, Color32),
+    Bold(String, Color, f32),
+    Plain(String, Color),
     /// A name and its value, with what is said of them.
-    Stat(&'static str, String, Color32, Option<String>),
+    Stat(&'static str, String, Color, Option<String>),
     Line,
     /// Orders left, of those of the month.
     Pips(i32),
@@ -171,12 +170,8 @@ fn top(
     *shown = now;
 }
 
-fn text(fonts: &Fonts, s: &str, bold: bool, size: f32, c: Color32) -> impl Bundle {
-    (
-        Text::new(s),
-        fonts.text(bold, size),
-        TextColor(hud::color(c)),
-    )
+fn text(fonts: &Fonts, s: &str, bold: bool, size: f32, c: Color) -> impl Bundle {
+    (Text::new(s), fonts.text(bold, size), TextColor(c))
 }
 
 fn spawn_bit(p: &mut ChildSpawnerCommands, fonts: &Fonts, bit: &Bit) {
@@ -214,7 +209,7 @@ fn spawn_bit(p: &mut ChildSpawnerCommands, fonts: &Fonts, bit: &Bit) {
                     margin: UiRect::horizontal(Val::Px(1.0)),
                     ..default()
                 },
-                BackgroundColor(hud::color(ui::EDGE).with_alpha(0.7)),
+                BackgroundColor(ui::EDGE.with_alpha(0.7)),
             ));
         }
         Bit::Pips(n) => {
@@ -234,12 +229,8 @@ fn spawn_bit(p: &mut ChildSpawnerCommands, fonts: &Fonts, bit: &Bit) {
                             border_radius: BorderRadius::MAX,
                             ..default()
                         },
-                        BackgroundColor(if full {
-                            hud::color(JUDEAN)
-                        } else {
-                            Color::NONE
-                        }),
-                        BorderColor::all(hud::color(ui::EDGE)),
+                        BackgroundColor(if full { JUDEAN } else { Color::NONE }),
+                        BorderColor::all(ui::EDGE),
                     ));
                 }
             });
@@ -308,8 +299,8 @@ fn end(
                     border_radius: BorderRadius::all(Val::Px(6.0)),
                     ..default()
                 },
-                BackgroundColor(hud::color(PAPER.gamma_multiply(0.96))),
-                BorderColor::all(hud::color(ui::EDGE)),
+                BackgroundColor(PAPER.with_alpha(0.96)),
+                BorderColor::all(ui::EDGE),
                 children![text(&fonts, "The Romans are moving...", true, 20.0, ROMAN)],
             ));
         }

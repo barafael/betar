@@ -3,15 +3,14 @@
 //! step with the game.
 
 use crate::camera::View;
-use crate::hud::{Fonts, color};
+use crate::hud::{Fonts, Taken};
 use crate::session::{Screen, Session};
 use crate::terrain::{BUILD, region_pos};
-use crate::ui::{self, Taken};
+use crate::ui;
 use crate::units::ColumnView;
 use betar_rules::{Kind, RegionId, Why};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy_egui::egui;
 
 pub struct LabelsPlugin;
 
@@ -60,8 +59,8 @@ fn spawn_places(mut commands: Commands, fonts: Res<Fonts>) {
                     border_radius: BorderRadius::all(Val::Px(5.0)),
                     ..default()
                 },
-                BackgroundColor(color(ui::PAPER)),
-                BorderColor::all(color(ui::PAPER)),
+                BackgroundColor(ui::PAPER),
+                BorderColor::all(ui::PAPER),
             ))
             .with_children(|p| {
                 p.spawn((
@@ -74,7 +73,7 @@ fn spawn_places(mut commands: Commands, fonts: Res<Fonts>) {
                     Line,
                     Text::default(),
                     fonts.text(false, 14.0),
-                    TextColor(color(ui::INK)),
+                    TextColor(ui::INK),
                     TextLayout::justify(Justify::Center),
                     // The width is bounded here, on the text, so that the box
                     // grows to the lines it wraps into.
@@ -119,7 +118,7 @@ fn spawn_columns(
                     border_radius: BorderRadius::all(Val::Px(8.0)),
                     ..default()
                 },
-                BackgroundColor(color(ui::ROMAN)),
+                BackgroundColor(ui::ROMAN),
             ))
             .with_children(|p| {
                 p.spawn((
@@ -131,13 +130,13 @@ fn spawn_columns(
                 .with_child((
                     TextSpan::default(),
                     fonts.text(false, 13.0),
-                    TextColor(color(ui::PAPER)),
+                    TextColor(ui::PAPER),
                 ));
                 p.spawn((
                     Reason,
                     Text::default(),
                     fonts.text(false, 13.0),
-                    TextColor(color(ui::PAPER)),
+                    TextColor(ui::PAPER),
                     TextLayout::justify(Justify::Center),
                     Node {
                         display: Display::None,
@@ -189,12 +188,12 @@ fn write(
         let reg = s.region(label.0);
         let (_, c) = ui::holder_look(reg.holder());
         let selected = screen.selected == Some(label.0);
-        fill.set_if_neq(BackgroundColor(color(ui::PAPER).with_alpha(if selected {
+        fill.set_if_neq(BackgroundColor(ui::PAPER.with_alpha(if selected {
             1.0
         } else {
             0.88
         })));
-        border.set_if_neq(BorderColor::all(color(c)));
+        border.set_if_neq(BorderColor::all(c));
         let width = Val::Px(if selected { 3.0 } else { 1.5 });
         if node.border.top != width {
             node.border = UiRect::all(width);
@@ -212,7 +211,7 @@ fn write(
         }
         for &child in children {
             if let Ok((_, mut tc, _)) = heads.get_mut(child) {
-                tc.set_if_neq(TextColor(color(c)));
+                tc.set_if_neq(TextColor(c));
             }
             if let Ok(mut line) = lines.get_mut(child) {
                 put(&mut line, bits.join(", "));
@@ -288,44 +287,43 @@ fn place(
 ) {
     let (camera, tf) = *cam;
     let k = scale.0.max(0.01);
-    let screen = egui::Rect::from_min_size(
-        egui::Pos2::ZERO,
-        egui::vec2(window.width(), window.height()) / k,
-    )
-    .shrink(4.0);
-    let spot = |p: Vec3| {
-        let q = camera.world_to_viewport(tf, p).ok()?;
-        Some(egui::pos2(q.x, q.y) / k)
-    };
-    let fit = |placed: &mut Vec<egui::Rect>, mut pos: egui::Pos2, size: egui::Vec2| {
+    let screen = Rect::from_corners(Vec2::ZERO, Vec2::new(window.width(), window.height()) / k)
+        .inflate(-4.0);
+    let spot = |p: Vec3| Some(camera.world_to_viewport(tf, p).ok()? / k);
+    let meets = |a: &Rect, b: &Rect| !a.intersect(*b).is_empty();
+    let fit = |placed: &mut Vec<Rect>, mut pos: Vec2, size: Vec2| {
         if !screen.contains(pos) {
             return None;
         }
-        let at = |pos: egui::Pos2| {
-            egui::Rect::from_min_size(pos - egui::vec2(size.x / 2.0, size.y), size).expand(1.0)
+        let at = |pos: Vec2| {
+            Rect::from_corners(
+                pos - Vec2::new(size.x / 2.0, size.y),
+                pos + Vec2::new(size.x / 2.0, 0.0),
+            )
+            .inflate(1.0)
         };
         let half = size.x / 2.0 + 1.0;
         pos.x = pos.x.clamp(
-            screen.left() + half,
-            (screen.right() - half).max(screen.left() + half),
+            screen.min.x + half,
+            (screen.max.x - half).max(screen.min.x + half),
         );
-        pos.y = pos.y.max(screen.top() + size.y + 1.0);
+        pos.y = pos.y.max(screen.min.y + size.y + 1.0);
         for _ in 0..8 {
-            match placed.iter().find(|r| r.intersects(at(pos))) {
-                Some(r) => pos.y = r.top() - 1.5,
+            match placed.iter().find(|r| meets(r, &at(pos))) {
+                Some(r) => pos.y = r.min.y - 1.5,
                 None => break,
             }
         }
         let rect = at(pos);
-        if placed.iter().any(|r| r.intersects(rect)) || !taken.clear_now(rect) {
+        if placed.iter().any(|r| meets(r, &rect)) || !taken.clear(rect) {
             return None;
         }
         placed.push(rect);
-        Some(rect.min + egui::vec2(1.0, 1.0))
+        Some(rect.min + Vec2::ONE)
     };
     // Touched only when they change, so that a still label is not laid out
     // again.
-    let show = |node: &mut Mut<Node>, vis: &mut Mut<Visibility>, corner: Option<egui::Pos2>| {
+    let show = |node: &mut Mut<Node>, vis: &mut Mut<Visibility>, corner: Option<Vec2>| {
         let want = if corner.is_some() {
             Visibility::Inherited
         } else {
@@ -340,10 +338,7 @@ fn place(
             }
         }
     };
-    let size = |n: &ComputedNode| {
-        let s = n.size * n.inverse_scale_factor;
-        egui::vec2(s.x, s.y)
-    };
+    let size = |n: &ComputedNode| n.size * n.inverse_scale_factor;
     let mut placed = vec![];
     let mut order: Vec<_> = places.iter_mut().collect();
     order.sort_by_key(|(l, ..)| l.0.idx());

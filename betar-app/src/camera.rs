@@ -13,7 +13,6 @@ use bevy::{
     render::view::ColorGrading,
     window::PrimaryWindow,
 };
-use bevy_egui::EguiContexts;
 
 pub struct CameraPlugin;
 
@@ -32,19 +31,16 @@ struct Pointer<'w, 's> {
     buttons: Res<'w, ButtonInput<MouseButton>>,
     motion: Res<'w, AccumulatedMouseMotion>,
     scroll: Res<'w, AccumulatedMouseScroll>,
-    egui: EguiContexts<'w, 's>,
     hover: Res<'w, bevy::picking::hover::HoverMap>,
     nodes: Query<'w, 's, (), With<Node>>,
 }
 
 impl Pointer<'_, '_> {
-    /// Over a panel of egui's, or a label of Bevy's own interface.
+    /// Over the interface: a panel, a button, a label.
     fn over_ui(&mut self) -> bool {
-        let label = self
-            .hover
+        self.hover
             .values()
-            .any(|hits| hits.keys().any(|&e| self.nodes.contains(e)));
-        label || self.egui.ctx_mut().is_ok_and(|c| c.is_pointer_over_egui())
+            .any(|hits| hits.keys().any(|&e| self.nodes.contains(e)))
     }
 }
 

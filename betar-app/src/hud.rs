@@ -1,19 +1,24 @@
 //! What Bevy's own interface needs that it does not bring: the fonts, hover
-//! tips, buttons that light up under the pointer, and panels that tell egui
-//! where they are, so that the two interfaces never draw over each other.
+//! tips, buttons that light up under the pointer, areas that scroll under the
+//! wheel, and a record of where the panels lie, so that the labels over the
+//! world keep clear of them.
 
-use crate::ui::{self, Taken};
+use crate::ui::{EDGE, INK, PAPER};
+use bevy::input::mouse::MouseScrollUnit;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
-use bevy_egui::egui;
 
 pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PreStartup, fonts)
+        app.init_resource::<Taken>()
+            .add_systems(PreStartup, fonts)
             .add_systems(Startup, spawn_tip)
-            .add_systems(Update, (light, tip));
+            .add_systems(Update, (light, tip, thumbs))
+            // Before anything is placed against them: last frame's layout.
+            .add_systems(PreUpdate, claim)
+            .add_observer(wheel);
     }
 }
 
@@ -42,15 +47,9 @@ fn fonts(mut commands: Commands, mut assets: ResMut<Assets<Font>>) {
     });
 }
 
-/// One of the interface's colors, for Bevy.
-pub fn color(c: egui::Color32) -> Color {
-    Color::srgba_u8(c.r(), c.g(), c.b(), c.a())
-}
-
-/// The fill of egui's buttons, idle and under the pointer, as `ui::style` sets
-/// them.
-pub const BUTTON: egui::Color32 = egui::Color32::from_rgb(0xdb, 0xcd, 0xab);
-pub const BUTTON_LIT: egui::Color32 = egui::Color32::from_rgb(0xe9, 0xd8, 0xa8);
+/// The fill of a button, idle and under the pointer.
+pub const BUTTON: Color = Color::srgb_u8(0xdb, 0xcd, 0xab);
+pub const BUTTON_LIT: Color = Color::srgb_u8(0xe9, 0xd8, 0xa8);
 
 /// A fill that lightens while the pointer is over it.
 #[derive(Component, Clone, Copy)]
@@ -62,19 +61,18 @@ pub struct Lit {
 
 impl Lit {
     /// A strong color, lightened a little under the pointer.
-    pub fn strong(c: egui::Color32) -> Self {
-        let idle = color(c);
+    pub fn strong(idle: Color) -> Self {
         Self {
             idle,
             hover: idle.mix(&Color::WHITE, 0.14),
         }
     }
 
-    /// The look of egui's own buttons.
+    /// The plain paper button.
     pub fn plain() -> Self {
         Self {
-            idle: color(BUTTON),
-            hover: color(BUTTON_LIT),
+            idle: BUTTON,
+            hover: BUTTON_LIT,
         }
     }
 }
@@ -97,9 +95,70 @@ pub fn button(lit: Lit, padding: UiRect) -> impl Bundle {
             ..default()
         },
         BackgroundColor(lit.idle),
-        BorderColor::all(color(ui::EDGE)),
+        BorderColor::all(EDGE),
         lit,
     )
+}
+
+/// The paper the panels are drawn on.
+pub fn paper(padding: UiRect) -> impl Bundle {
+    paper_with(padding, |_| {})
+}
+
+/// The paper the panels are drawn on, its box shaped further by `shape`.
+pub fn paper_with(padding: UiRect, shape: impl FnOnce(&mut Node)) -> impl Bundle {
+    let mut node = Node {
+        padding,
+        flex_direction: FlexDirection::Column,
+        border: UiRect::all(Val::Px(1.5)),
+        border_radius: BorderRadius::all(Val::Px(6.0)),
+        ..default()
+    };
+    shape(&mut node);
+    (
+        node,
+        BackgroundColor(PAPER.with_alpha(0.96)),
+        BorderColor::all(EDGE),
+    )
+}
+
+/// A thin line across a panel.
+pub fn rule() -> impl Bundle {
+    (
+        Node {
+            width: Val::Percent(100.0),
+            height: Val::Px(1.0),
+            margin: UiRect::vertical(Val::Px(4.0)),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        BackgroundColor(EDGE.with_alpha(0.6)),
+    )
+}
+
+/// Filled and empty pips, of `max`, `n` of them filled.
+pub fn pips(p: &mut ChildSpawnerCommands, n: i32, max: i32, color: Color) {
+    p.spawn(Node {
+        column_gap: Val::Px(4.0),
+        align_items: AlignItems::Center,
+        ..default()
+    })
+    .with_children(|g| {
+        for i in 0..max {
+            let full = i < n;
+            g.spawn((
+                Node {
+                    width: Val::Px(9.0),
+                    height: Val::Px(9.0),
+                    border: UiRect::all(Val::Px(if full { 0.0 } else { 1.0 })),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                BackgroundColor(if full { color } else { Color::NONE }),
+                BorderColor::all(EDGE),
+            ));
+        }
+    });
 }
 
 /// What is said of a thing while the pointer is over it.
@@ -122,8 +181,8 @@ fn spawn_tip(mut commands: Commands, fonts: Res<Fonts>) {
                 border_radius: BorderRadius::all(Val::Px(4.0)),
                 ..default()
             },
-            BackgroundColor(color(ui::PAPER)),
-            BorderColor::all(color(ui::EDGE)),
+            BackgroundColor(PAPER),
+            BorderColor::all(EDGE),
             GlobalZIndex(100),
             Visibility::Hidden,
             Pickable::IGNORE,
@@ -131,7 +190,7 @@ fn spawn_tip(mut commands: Commands, fonts: Res<Fonts>) {
         .with_child((
             Text::default(),
             fonts.text(false, 15.0),
-            TextColor(color(ui::INK)),
+            TextColor(INK),
             Pickable::IGNORE,
         ));
 }
@@ -177,13 +236,120 @@ fn tip(
     vis.set_if_neq(Visibility::Inherited);
 }
 
-/// A panel of Bevy's own interface, by the name egui's panels know it by.
+/// An area that scrolls under the wheel.
+#[derive(Component)]
+pub struct Scrolls;
+
+/// The thumb beside a scrolling area, showing where in it one is.
+#[derive(Component)]
+struct Thumb(Entity);
+
+/// A scrolling area, at most `max` high, its lines `gap` apart, with its
+/// thumb; `inner` goes on the area that holds the content. Returns the area.
+pub fn scroller(p: &mut ChildSpawnerCommands, max: Val, gap: f32, inner: impl Bundle) -> Entity {
+    let mut area = Entity::PLACEHOLDER;
+    p.spawn(Node {
+        flex_direction: FlexDirection::Column,
+        flex_shrink: 1.0,
+        min_height: Val::Px(0.0),
+        max_height: max,
+        width: Val::Percent(100.0),
+        ..default()
+    })
+    .with_children(|o| {
+        area = o
+            .spawn((
+                Scrolls,
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    flex_shrink: 1.0,
+                    min_height: Val::Px(0.0),
+                    overflow: Overflow::scroll_y(),
+                    padding: UiRect::right(Val::Px(8.0)),
+                    row_gap: Val::Px(gap),
+                    ..default()
+                },
+                ScrollPosition::default(),
+                inner,
+            ))
+            .id();
+        o.spawn((
+            Thumb(area),
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(0.0),
+                width: Val::Px(3.0),
+                border_radius: BorderRadius::all(Val::Px(1.5)),
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor(EDGE),
+            Pickable::IGNORE,
+        ));
+    });
+    area
+}
+
+/// The wheel scrolls the area under the pointer, not the map.
+fn wheel(
+    mut scroll: On<PointerScroll>,
+    mut areas: Query<(&mut ScrollPosition, &ComputedNode), With<Scrolls>>,
+) {
+    let Ok((mut at, node)) = areas.get_mut(scroll.entity) else {
+        return;
+    };
+    let by = match scroll.unit {
+        MouseScrollUnit::Line => scroll.y * 30.0,
+        MouseScrollUnit::Pixel => scroll.y,
+    };
+    let k = node.inverse_scale_factor;
+    // From where layout clamped it last, not from a position past the end.
+    let now = node.scroll_position.y * k;
+    let most = ((node.content_size.y - node.size.y) * k).max(0.0);
+    at.y = (now - by).clamp(0.0, most);
+    scroll.propagate(false);
+}
+
+/// Sizes and places each thumb by how much of its area shows, and where.
+fn thumbs(mut thumbs: Query<(&Thumb, &mut Node)>, areas: Query<&ComputedNode, With<Scrolls>>) {
+    for (thumb, mut node) in &mut thumbs {
+        let Ok(area) = areas.get(thumb.0) else {
+            continue;
+        };
+        let k = area.inverse_scale_factor;
+        let (seen, all) = (area.size.y * k, area.content_size.y * k);
+        let (display, top, height) = if all > seen + 1.0 && seen > 0.0 {
+            let height = (seen * seen / all).max(16.0);
+            let top = area.scroll_position.y * k / (all - seen) * (seen - height);
+            (Display::Flex, Val::Px(top.round()), Val::Px(height.round()))
+        } else {
+            (Display::None, Val::Auto, Val::Auto)
+        };
+        if node.display != display || node.top != top || node.height != height {
+            node.display = display;
+            node.top = top;
+            node.height = height;
+        }
+    }
+}
+
+/// A panel, by name, so that the labels over the world keep clear of it.
 #[derive(Component)]
 pub struct Panel(pub &'static str);
 
-/// Tells egui where Bevy's panels lie, as last laid out. Runs at the start of
-/// egui's frame, once last frame's panels have been forgotten.
-pub fn claim(
+/// Where the panels lie on screen, in the interface's pixels, as last laid
+/// out.
+#[derive(Resource, Default)]
+pub struct Taken(Vec<(&'static str, Rect)>);
+
+impl Taken {
+    /// Whether a rect is clear of every panel.
+    pub fn clear(&self, rect: Rect) -> bool {
+        self.0.iter().all(|(_, r)| r.intersect(rect).is_empty())
+    }
+}
+
+fn claim(
     mut taken: ResMut<Taken>,
     panels: Query<(
         &Panel,
@@ -192,16 +358,13 @@ pub fn claim(
         &InheritedVisibility,
     )>,
 ) {
+    taken.0.clear();
     for (panel, node, at, vis) in &panels {
         if !vis.get() || node.size.min_element() <= 0.0 {
             continue;
         }
         let k = node.inverse_scale_factor;
-        let (center, size) = (at.translation * k, node.size * k);
-        let rect = egui::Rect::from_center_size(
-            egui::pos2(center.x, center.y),
-            egui::vec2(size.x, size.y),
-        );
-        taken.put(panel.0, rect);
+        let rect = Rect::from_center_size(at.translation * k, node.size * k);
+        taken.0.push((panel.0, rect));
     }
 }

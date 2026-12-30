@@ -12,6 +12,7 @@ mod intent;
 mod keys;
 mod labels;
 mod lowpoly;
+mod panels;
 mod report;
 mod scene;
 mod session;
@@ -20,7 +21,6 @@ mod ui;
 mod units;
 
 use bevy::prelude::*;
-use bevy_egui::EguiPlugin;
 
 /// The word after `flag` on the command line.
 pub fn arg(flag: &str) -> Option<String> {
@@ -61,7 +61,6 @@ fn main() {
             }),
             ..default()
         }))
-        .add_plugins(EguiPlugin::default())
         .add_plugins((
             session::SessionPlugin,
             scene::ScenePlugin,
@@ -70,10 +69,13 @@ fn main() {
             units::UnitsPlugin,
             intent::IntentPlugin,
             ui::UiPlugin,
+        ))
+        .add_plugins((
             labels::LabelsPlugin,
             hud::HudPlugin,
             bar::BarPlugin,
             dialogs::DialogsPlugin,
+            panels::PanelsPlugin,
             dev::DevPlugin,
             keys::KeysPlugin,
             film::FilmPlugin,

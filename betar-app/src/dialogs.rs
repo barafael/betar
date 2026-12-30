@@ -11,7 +11,6 @@ use crate::ui::{EDGE, FADED, INK, JUDEAN, PAPER, ROMAN};
 use betar_rules::reckoning::{Reckoning, Verdict, reckon};
 use betar_rules::{Goal, MONTHS, ORDERS, Outcome, SEVERUS, TARGET, dilemma};
 use bevy::prelude::*;
-use bevy_egui::egui::Color32;
 
 pub struct DialogsPlugin;
 
@@ -68,10 +67,10 @@ impl Press {
 #[derive(Clone, PartialEq)]
 enum Block {
     Title(String),
-    Text(String, Color32),
+    Text(String, Color),
     /// Bold, as the goal of the war.
-    Lead(String, Color32, f32),
-    Small(String, Color32),
+    Lead(String, Color, f32),
+    Small(String, Color),
     Rule,
     Measures(Vec<Row>),
     /// One button the width of the dialog.
@@ -90,7 +89,7 @@ struct Row {
     told: &'static str,
     yours: String,
     history: String,
-    color: Color32,
+    color: Color,
 }
 
 fn rows(r: &Reckoning) -> Vec<Row> {
@@ -311,8 +310,8 @@ fn spawn(mut commands: Commands) {
                 display: Display::None,
                 ..default()
             },
-            BackgroundColor(hud::color(PAPER)),
-            BorderColor::all(hud::color(EDGE)),
+            BackgroundColor(PAPER),
+            BorderColor::all(EDGE),
         ));
 }
 
@@ -346,17 +345,17 @@ fn build(
 }
 
 /// A text, centered and wrapped within its box.
-fn text(fonts: &Fonts, s: &str, bold: bool, size: f32, c: Color32) -> impl Bundle {
+fn text(fonts: &Fonts, s: &str, bold: bool, size: f32, c: Color) -> impl Bundle {
     (
         Text::new(s),
         fonts.text(bold, size),
-        TextColor(hud::color(c)),
+        TextColor(c),
         TextLayout::justify(Justify::Center),
     )
 }
 
 /// Text that fills the width of the dialog, so that it wraps there.
-fn full(fonts: &Fonts, s: &str, bold: bool, size: f32, c: Color32) -> impl Bundle {
+fn full(fonts: &Fonts, s: &str, bold: bool, size: f32, c: Color) -> impl Bundle {
     (
         text(fonts, s, bold, size, c),
         Node {
@@ -388,7 +387,7 @@ fn spawn_block(p: &mut ChildSpawnerCommands, fonts: &Fonts, block: &Block) {
                     margin: UiRect::vertical(Val::Px(2.0)),
                     ..default()
                 },
-                BackgroundColor(hud::color(EDGE).with_alpha(0.6)),
+                BackgroundColor(EDGE.with_alpha(0.6)),
             ));
         }
         Block::Measures(rows) => {
@@ -453,12 +452,8 @@ fn spawn_row(t: &mut ChildSpawnerCommands, fonts: &Fonts, row: &Row) {
         max_width: max,
         ..default()
     };
-    let left = |s: &str, bold: bool, size: f32, c: Color32| {
-        (
-            Text::new(s),
-            fonts.text(bold, size),
-            TextColor(hud::color(c)),
-        )
+    let left = |s: &str, bold: bool, size: f32, c: Color| {
+        (Text::new(s), fonts.text(bold, size), TextColor(c))
     };
     t.spawn(Node {
         column_gap: Val::Px(16.0),
@@ -491,11 +486,11 @@ fn spawn_press<'a>(
     let mut b = if press.can {
         p.spawn(hud::button(Lit::plain(), padding))
     } else {
-        // As egui draws a button that cannot be pressed: greyed, and dead.
+        // A button that cannot be pressed: greyed, and dead.
         let mut b = p.spawn(hud::button(Lit::plain(), padding));
         b.remove::<Lit>().insert((
-            BackgroundColor(hud::color(hud::BUTTON).with_alpha(0.45)),
-            BorderColor::all(hud::color(EDGE).with_alpha(0.5)),
+            BackgroundColor(hud::BUTTON.with_alpha(0.45)),
+            BorderColor::all(EDGE.with_alpha(0.5)),
         ));
         b
     };

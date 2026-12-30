@@ -8,7 +8,6 @@ edition = "2024"
 
 [workspace.dependencies]
 bevy = { version = "0.20", default-features = false, features = ["3d", "ui", "jpeg"] }
-bevy_egui = "0.43.1"
 rand = { version = "0.10", default-features = false, features = ["std", "alloc"] }
 rand_chacha = "0.10"
 serde = { version = "1", features = ["derive"] }
