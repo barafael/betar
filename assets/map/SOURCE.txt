@@ -1,4 +1,9 @@
-theatrum-historicum.jpg is a crop of Guillaume Delisle, "Theatrum historicum ad
-annum Christi quadringentesimum ... pars orientalis" (Amsterdam, Covens &
-Mortier, 18th century), public domain. Scan:
-https://commons.wikimedia.org/wiki/File:Guillaume_Delisle,_Theatrum_Historicum_ad_annum_Christi_quadringentesimum.in_quo_tum_Imperii_Romani_tum_Barbarorum_circumincolentium_status_ob_oculos_ponitur_Pars_Orientalis_(FL80386335_2718610).jpg
+imperium-romanum.jpg is a crop, around Judaea, of Heinrich Kiepert, "Imperium
+Romanum" (Berlin, D. Reimer, 1858; C. Ohmann lith.), to accompany his Atlas
+Antiquus. Public domain. Scan (David Rumsey Map Collection, via Wikimedia
+Commons):
+https://commons.wikimedia.org/wiki/File:Imperium_Romanum._Auctore_Henrico_Kiepert_Berolinensi._C._Ohmann_lith._Berlin_D._Reimer._1858._(to_accompany)_Atlas_Antiquus._(IA_dr_imperium-romanum-auctore-henrico-kiepert-berolinensi-c-ohmann-lith-berl-11687010).jpg
+
+It names the land Judaea, as Rome did until Hadrian renamed it after the revolt.
+It was chosen over an older map that showed the provinces of about 400 CE
+(Palaestina Prima, Secunda and Salutaris).

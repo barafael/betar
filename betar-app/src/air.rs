@@ -216,7 +216,7 @@ pub struct Palette {
 /// Reads the old map. Must come before any material is made.
 fn load_old_map(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let image = Image::from_buffer(
-        include_bytes!("../../assets/map/theatrum-historicum.jpg"),
+        include_bytes!("../../assets/map/imperium-romanum.jpg"),
         bevy::image::ImageType::Extension("jpg"),
         bevy::image::CompressedImageFormats::NONE,
         true,

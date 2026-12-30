@@ -157,13 +157,6 @@ fn at_sea(p: vec2<f32>) -> f32 {
     return (1.0 - smoothstep(-14.0, 14.0, p.x - coast)) * (1.0 - smoothstep(20.0, 58.0, p.y));
 }
 
-// As in terrain.rs: the old map's south drawn out, where the coast runs. East
-// of it, around the Dead Sea, the old map stays as it is.
-fn southward(p: vec2<f32>) -> vec2<f32> {
-    let shift = 18.0 * smoothstep(-16.0, 24.0, p.y) * (1.0 - smoothstep(-10.0, 20.0, p.x));
-    return vec2(p.x, p.y - shift);
-}
-
 // How far the edge of the world reaches in: the sea takes its time.
 fn reach(p: vec2<f32>) -> f32 {
     return mix(24.0, 36.0, at_sea(p));
@@ -241,15 +234,17 @@ fn cloud_shadow(p: vec3<f32>) -> f32 {
     return min(s, 1.0);
 }
 
-// Where a point lies on the old map. Within the world the two agree on the Dead
-// Sea, Galilee and the coast. Beyond it the old map draws closer, so that more
-// of it can be seen.
-fn on_old_map(p_: vec2<f32>) -> vec2<f32> {
-    let p = southward(p_);
+// Where a point lies on the old map. Within the world the two agree on the
+// lakes, the coast and the towns, as near as the squeezed land allows: both were
+// laid on true longitude and latitude. Beyond it the old map draws closer, so
+// that more of it can be seen.
+fn on_old_map(p: vec2<f32>) -> vec2<f32> {
     let out = p - air.world.xy;
     let r = max(length(out), 1.0);
     let q = air.world.xy + out / r * (r + 1.6 * max(r - air.world.z, 0.0));
-    return ((q - vec2(4.0, -12.5)) * 4.425 + vec2(2069.0, 2176.0)) / 4096.0;
+    // In pixels of the old map's crop, which is 1536 across.
+    let px = vec2(2.1635 * q.x + 0.4924 * q.y, -0.2379 * q.x + 2.3665 * q.y) + vec2(772.8, 811.0);
+    return px / 1536.0;
 }
 
 // What lies beyond the country, `depth` inside its edge: the old map, and

@@ -34,10 +34,8 @@ fn noise(x: f32, z: f32) -> f32 {
     top * (1.0 - v) + bot * v
 }
 
-/// The old map turns the coast toward Egypt at Gaza, level with Jerusalem;
-/// truly it runs on south-southwest past Gaza, and turns only at Raphia. So
-/// the coast below Caesarea, and the old map with it, is drawn out southward.
-/// The same as `southward` in `air.wesl`.
+/// The coast below Caesarea, drawn out southward: it runs on south-southwest
+/// past Gaza, and turns toward Egypt only at Raphia.
 fn southward(z: f32) -> f32 {
     z - 18.0 * smooth(-16.0, 24.0, z)
 }
