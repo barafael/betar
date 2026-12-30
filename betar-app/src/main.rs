@@ -48,7 +48,7 @@ fn main() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "Betar: the Bar Kokhba revolt".into(),
+                title: "Betar: The Bar Kokhba Revolt".into(),
                 name: Some("betar".into()),
                 resolution: (1600, 900).into(),
                 // In the browser: the page's canvas, as large as the page.

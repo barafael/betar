@@ -106,7 +106,7 @@ fn run_film(
         commands.remove_resource::<Film>();
         session::start(&mut session, &mut screen, &mut new_game, Session::new());
         screen.show_help = true;
-        info!("The film is left. A war of your own begins.");
+        info!("Historical replay closed. Starting new game.");
         return;
     }
     if film.over() {
@@ -114,7 +114,7 @@ fn run_film(
     }
     if keys.just_pressed(KeyCode::Space) {
         film.paused = !film.paused;
-        info!("Film {}.", if film.paused { "paused" } else { "goes on" });
+        info!("Replay {}.", if film.paused { "paused" } else { "resumed" });
     }
     let skip = std::mem::take(&mut film.step)
         || keys.any_just_pressed([KeyCode::ArrowRight, KeyCode::Enter, KeyCode::NumpadEnter]);
@@ -150,14 +150,14 @@ fn run_film(
             let pending = session.state().dilemma;
             film.choice = pending.map(|d| (d.title().to_string(), None));
             if let Some(d) = pending {
-                info!("Film, the month's choice: {}. {}", d.title(), d.text());
+                info!("Replay event: {}. {}", d.title(), d.text());
             }
             pending.map_or(0.0, |d| reading(d.title()) + 1.0)
         }
         Beat::Answer(k) => {
             if let (Some(d), Some((_, answer))) = (session.state().dilemma, film.choice.as_mut()) {
                 let label = d.choices()[k as usize].label.to_string();
-                info!("Film, the answer: {label}.");
+                info!("Replay choice: {label}.");
                 *answer = Some(label);
             }
             session.answer(k);

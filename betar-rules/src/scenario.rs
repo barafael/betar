@@ -43,8 +43,8 @@ pub fn beth_horon() -> GameState {
     s.next_column = 3;
     s.log = vec![(
         1,
-        "A supply train of 6 waits at Caesarea. In two months it climbs the pass of Beth \
-         Horon; at the end of the third it reaches Jerusalem."
+        "Supply train (6) waits at Caesarea. It enters Beth Horon after month 2 and reaches \
+         Jerusalem after month 3."
             .into(),
     )];
     s

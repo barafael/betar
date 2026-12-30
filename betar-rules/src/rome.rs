@@ -31,14 +31,14 @@ impl Why {
     /// The reason, as the chronicle tells it.
     pub fn told(self) -> String {
         match self {
-            Why::Chase(r) => format!("toward the trouble at {}", r.name()),
-            Why::Avenge(r) => format!("to avenge its dead at {}", r.name()),
-            Why::Search => "to search the place".into(),
-            Why::Charge => "straight at the rebels in plain sight".into(),
-            Why::Rest => "to rest behind the walls".into(),
-            Why::Patrol => "on patrol".into(),
-            Why::Escort => "to meet the supply train".into(),
-            Why::Haul => "with grain and arms for Jerusalem".into(),
+            Why::Chase(r) => format!("hunting rebels at {}", r.name()),
+            Why::Avenge(r) => format!("avenging losses at {}", r.name()),
+            Why::Search => "searching the area".into(),
+            Why::Charge => "attacking exposed rebels".into(),
+            Why::Rest => "resting behind walls".into(),
+            Why::Patrol => "patrolling".into(),
+            Why::Escort => "escorting the supply train".into(),
+            Why::Haul => "hauling supplies to Jerusalem".into(),
         }
     }
 }

@@ -65,20 +65,16 @@ pub fn script() -> Vec<Beat> {
     vec![
         Say(
             "Judea, 132 CE",
-            "Hadrian has refounded Jerusalem as a Roman colony, Aelia Capitolina, and set a \
-             temple of Jupiter where the Temple stood. While he was near, in Egypt and \
-             Syria, says Cassius Dio, the Jews kept quiet; when he had gone, they rose \
-             openly, led by Shimon ben Kosiba. This film plays the war by the game's own \
-             rules, with the hard choices the sources record. Rome moves by itself.",
+            "Hadrian rebuilt Jerusalem as a Roman colony, Aelia Capitolina, with a temple to \
+             Jupiter. Once he left the East, Judea rose under Shimon ben Kosiba. This replay \
+             runs the historical war under the game's rules.",
         ),
         // Month 1
         Say(
-            "The hiding places",
-            "The smiths had forged the weapons Rome demanded of them a little badly, says \
-             Dio, so that they would be rejected and left with the makers. Now the rebels \
-             took the strong places of the country and fortified them with mines and walls, \
-             as refuges, with passages underground for air and light. Betar falls to them \
-             first.",
+            "Tunnels and Rejected Blades",
+            "Cassius Dio writes that Judean smiths deliberately made Roman weapon quotas \
+             defective so inspectors would leave them behind. Rebels fortified strongholds \
+             and dug underground hideouts with air shafts.",
         ),
         Pose(Some((Dilemma::FlawedBlades, Betar))),
         Answer(1),
@@ -97,11 +93,10 @@ pub fn script() -> Vec<Beat> {
         End,
         // Month 2
         Say(
-            "Year One of the Redemption of Israel",
-            "The rebels kept their own years. Their coins and contracts are dated 'Year One \
-             of the Redemption of Israel', and name 'Shimon, Nasi of Israel'. The bands \
-             keep to the heights, walled and tunneled, as Dio says they did everywhere, and \
-             strike at the columns sent against them.",
+            "Year One of the Redemption",
+            "Rebels dated coins and contracts 'Year One of the Redemption of Israel' under \
+             'Shimon, Nasi of Israel.' Bands held the fortified hills and ambushed Roman \
+             columns.",
         ),
         Pose(Some((Dilemma::Hilltops, Betar))),
         Answer(0),
@@ -119,11 +114,10 @@ pub fn script() -> Vec<Beat> {
         End,
         // Month 3
         Say(
-            "Men of other nations",
-            "Many outside nations joined them too, Dio says, eager for gain, and the whole \
-             earth, one might almost say, was stirred up over it. Roman columns landing at \
-             Caesarea must climb through the Shephelah, where the bands lie in wait on the \
-             road.",
+            "Foreign Volunteers",
+            "Outsiders joined the revolt for plunder; Dio writes that 'the whole earth, one \
+             might almost say, was stirred up.' Roman columns landing at Caesarea had to \
+             climb through the Shephelah.",
         ),
         Pose(Some((Dilemma::Gentiles, Shephelah))),
         Answer(0),
@@ -136,23 +130,20 @@ pub fn script() -> Vec<Beat> {
         End,
         // Month 4
         Say(
-            "A star from Jacob",
-            "Rabbi Akiva, the greatest sage of his day, read Numbers 24:17 of him: 'a star \
-             shall step forth from Jacob'. So he was called Bar Kokhba, son of the star. \
-             Rabbi Yohanan ben Torta answered: 'Akiva, grass will grow from your cheeks, \
-             and the son of David will still not have come.' Whether the rebels ever held \
-             Jerusalem itself is disputed; here a band slips into the city.",
+            "Bar Kokhba",
+            "Rabbi Akiva hailed Shimon as the star of Numbers 24:17: Bar Kokhba, Son of the \
+             Star. Rabbi Yohanan ben Torta answered that grass would grow from Akiva's cheeks \
+             before the Messiah came.",
         ),
         Pose(Some((Dilemma::Star, Betar))),
         Answer(0),
         End,
         // Month 5
         Say(
-            "Roman silver, struck again",
-            "Every silver coin of the revolt was struck over a Roman one: denarii and \
-             tetradrachms of Trajan and Hadrian, hammered and struck anew with the facade \
-             of the Temple and 'For the Freedom of Jerusalem'. Often the old emperor still \
-             shows through.",
+            "Overstruck Silver",
+            "Every silver coin of the revolt was hammered over Roman denarii and tetradrachms \
+             of Trajan and Hadrian, stamped with the Temple facade and 'For the Freedom of \
+             Jerusalem.'",
         ),
         Pose(Some((Dilemma::Overstrike, Shephelah))),
         Answer(0),
@@ -165,11 +156,10 @@ pub fn script() -> Vec<Beat> {
         End,
         // Month 6
         Say(
-            "Letters from the caves",
-            "In 1960 and 1961, letters of Shimon ben Kosiba to his commanders were found in \
-             a cave above Nahal Hever, near Ein Gedi. To the men of Ein Gedi he writes: \
-             'You sit, eat and drink from the goods of the house of Israel, and care \
-             nothing for your brothers.'",
+            "Letters from Nahal Hever",
+            "In 1960-61, archaeologists found Bar Kokhba's letters in a cave near Ein Gedi. \
+             To its commanders he wrote: 'You sit, eat, and drink from the goods of Israel \
+             and care nothing for your brothers.'",
         ),
         Pose(Some((Dilemma::EinGediGrain, EinGedi))),
         Answer(0),
@@ -188,10 +178,9 @@ pub fn script() -> Vec<Beat> {
         End,
         // Month 7
         Say(
-            "The four species",
-            "Another letter asks for palm branches, citrons, myrtle and willow to be sent \
-             up to the camp, so that Sukkot can be kept as the law commands, even in the \
-             war. Ein Gedi, an oasis of palms by the Dead Sea, is held by the rebels.",
+            "The Four Species",
+            "Another Nahal Hever letter orders palm branches, citrons, myrtle, and willow \
+             sent up from the oasis at Ein Gedi so the rebel camp could keep Sukkot.",
         ),
         Pose(Some((Dilemma::FourSpecies, EinGedi))),
         Answer(0),
@@ -210,11 +199,10 @@ pub fn script() -> Vec<Beat> {
         End,
         // Month 8
         Say(
-            "The men of Tekoa",
-            "A letter of the Nasi threatens: any man of Tekoa found shirking with you, the \
-             houses they live in will be burned. Meanwhile Hadrian has called his best \
-             general, Sextus Julius Severus, from Britain, and legions and detachments from \
-             the Danube are on their way.",
+            "Tekoa and Severus",
+            "Bar Kokhba threatened to burn the houses of Tekoan shirkers. Meanwhile Hadrian \
+             recalled his best general, Sextus Julius Severus, from Britain, with legions \
+             from the Danube.",
         ),
         Pose(Some((Dilemma::Tekoa, Herodium))),
         Answer(0),
@@ -233,10 +221,9 @@ pub fn script() -> Vec<Beat> {
         // Month 9
         Say(
             "Julius Severus",
-            "Severus did not venture to attack in the open anywhere, Dio writes, seeing \
-             their numbers and their desperation; but by intercepting small groups, \
-             depriving them of food and shutting them up, he was able, slowly but with \
-             little danger, to crush, exhaust and exterminate them. The bands go to ground.",
+            "Seeing rebel numbers and desperation, Severus avoided open battle. Dio writes \
+             that he intercepted small groups, cut off food, and crushed them slowly at low \
+             Roman risk.",
         ),
         Pose(Some((Dilemma::EinGediCommanders, EinGedi))),
         Answer(0),
@@ -258,10 +245,9 @@ pub fn script() -> Vec<Beat> {
         End,
         // Month 10
         Say(
-            "Fifty strongholds",
-            "Very few of them survived, says Dio. Fifty of their most important outposts \
-             and nine hundred and eighty-five of their best-known villages were razed to \
-             the ground. The rebels give up the places they cannot hold.",
+            "Fifty Strongholds",
+            "Dio records 50 major outposts and 985 villages razed to the ground. Rebels \
+             abandoned indefensible positions and withdrew.",
         ),
         Pose(None),
         Order(Betar, Order::Hide),
@@ -275,39 +261,37 @@ pub fn script() -> Vec<Beat> {
         End,
         // Month 11
         Say(
-            "Families in the caves",
-            "Families fled to the caves of the desert with what they could carry. In the \
-             Cave of Letters lay the archive of a woman named Babatha: her marriage \
-             contract, her deeds, the keys of her house.",
+            "Cave of Letters",
+            "Civilian families fled into desert cliff caves with their possessions. In the \
+             Cave of Letters lay Babatha's archive: marriage contracts, land deeds, and \
+             house keys.",
         ),
         Pose(Some((Dilemma::Refugees, Betar))),
         Answer(0),
         End,
         // Month 12
         Say(
-            "Under the ground",
-            "In the hiding places the air grew foul. Many perished by famine and disease \
-             and fire, Dio says; the hunger did more than the sword.",
+            "Famine Underground",
+            "Air fouled in the hiding complexes. According to Dio, more perished from \
+             hunger, disease, and fire than by the sword.",
         ),
         Pose(Some((Dilemma::StaleAir, Betar))),
         Answer(1),
         End,
         // Month 13
         Say(
-            "I and the legions are well",
-            "Many Romans died too. Writing to the Senate, says Dio, Hadrian left out the \
-             opening emperors used: 'If you and your children are in health, it is well; I \
-             and the legions are in health.'",
+            "Hadrian's Letter to the Senate",
+            "Roman casualties were severe. Reporting to the Senate, Hadrian omitted the \
+             standard imperial greeting: 'I and the legions are well.'",
         ),
         Pose(Some((Dilemma::Akiva, Betar))),
         Answer(1),
         End,
         // Month 14
         Say(
-            "Valley by valley",
-            "Severus closes in, place by place. What is left of the bands draws back toward \
-             Betar, a walled town on a hill southwest of Jerusalem, above the valley of \
-             Sorek.",
+            "Fall Back to Betar",
+            "Severus cleared the countryside valley by valley. Surviving fighters pulled \
+             back to Betar, a walled hilltop town southwest of Jerusalem.",
         ),
         Pose(Some((Dilemma::CaveFamilies, Betar))),
         Answer(1),
@@ -315,39 +299,35 @@ pub fn script() -> Vec<Beat> {
         // Month 15
         Say(
             "Betar",
-            "Betar, says the Talmud, was a great city. The last of the bands gather there \
-             with the Nasi.",
+            "The last rebel bands gather around Bar Kokhba at Betar.",
         ),
         Pose(None),
         End,
         // Month 16
         Say(
-            "Shut in",
-            "The columns close the roads around Betar. No grain comes in now.",
+            "Encircled",
+            "Roman columns seal every road around Betar. Supply stops.",
         ),
         Pose(None),
         End,
         // Month 17
         Say(
-            "Hunger and thirst",
-            "In the eighteenth year of Hadrian, writes Eusebius, the war reached its height \
-             at Betar, a very strong little town not far from Jerusalem; the siege lasted \
-             long, and the rebels were driven to destruction by famine and thirst.",
+            "The Siege",
+            "Eusebius writes that in Hadrian's eighteenth year (135 CE), the war peaked at \
+             Betar: a long siege ended by hunger and thirst.",
         ),
         Pose(None),
         End,
         // Month 18
-        Say("The last month", "Betar holds, for now."),
+        Say("The Last Month", "Betar holds out a little longer."),
         Pose(None),
         End,
         Say(
             "Aftermath",
-            "Betar fell, by tradition on the ninth of Av, 135, the day both Temples had \
-             fallen. Shimon ben Kosiba died there. Rabbi Akiva was put to death by the \
-             Romans. Dio counts 580,000 killed in battle, and more by hunger and fire, and \
-             Judea almost a desert. Jews were barred from Jerusalem, Aelia Capitolina now; \
-             and the province of Judaea was renamed Syria Palaestina. This is where the \
-             film ends: Enter plays the war yourself.",
+            "Betar fell in 135 CE, traditionally on 9 Av, the date both Temples fell. Bar \
+             Kokhba died there; Rabbi Akiva was executed at Caesarea. Dio claims 580,000 \
+             killed in combat plus countless more by famine. Jews were barred from Aelia \
+             Capitolina, and Judaea was renamed Syria Palaestina. Press Enter to play.",
         ),
     ]
 }

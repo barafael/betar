@@ -35,7 +35,7 @@ impl Verdict {
     pub fn told(self) -> &'static str {
         match self {
             Verdict::Worse => "worse than history",
-            Verdict::AsHistory => "as history went",
+            Verdict::AsHistory => "as in history",
             Verdict::Better => "better than history",
         }
     }
@@ -74,7 +74,7 @@ impl Reckoning {
     /// The tally, in words.
     pub fn summary(&self) -> String {
         format!(
-            "Against history: better in {}, as it went in {}, worse in {}.",
+            "Vs. history: {} better, {} equal, {} worse.",
             self.count(Verdict::Better),
             self.count(Verdict::AsHistory),
             self.count(Verdict::Worse)
@@ -100,47 +100,44 @@ pub fn reckon(s: &GameState) -> Option<Reckoning> {
     };
     let month = s.month.min(MONTHS);
     let (yours, verdict) = match outcome {
-        Outcome::Established => (format!("A state stands, in month {month}"), Better),
+        Outcome::Established => (format!("State founded in month {month}"), Better),
         Outcome::Crushed => (format!("Crushed in month {month}"), Worse),
-        _ => (format!("Fought on through all {MONTHS} months"), AsHistory),
+        _ => (format!("Held out all {MONTHS} months"), AsHistory),
     };
     measure(
         "The war",
         yours,
-        "Three and a half years, and the last of the rebels starved out of the caves",
+        "Lasted 3.5 years (132-135 CE) before ending in starvation and siege",
         verdict,
     );
 
     let betar = s.region(RegionId::Betar).fighters;
     let (yours, verdict) = if betar <= 0 {
-        ("Lost before the end".into(), Worse)
+        ("Fell before the end".into(), Worse)
     } else if s.encircled(RegionId::Betar) || s.columns.iter().any(|c| c.at == RegionId::Betar) {
-        (format!("Besieged, with {betar} bands"), AsHistory)
+        (format!("Besieged ({betar} bands left)"), AsHistory)
     } else {
-        (
-            format!("Holds, with {betar} bands, and its roads open"),
-            Better,
-        )
+        (format!("Held ({betar} bands, roads open)"), Better)
     };
     measure(
         "Betar",
         yours,
-        "Besieged, and taken on the ninth of Av, 135",
+        "Fell after a long siege, traditionally on 9 Av, 135 CE",
         verdict,
     );
 
     let jerusalem = RegionId::Jerusalem;
     let (yours, verdict) = if s.region(jerusalem).free {
-        ("The banner flies over it".into(), Better)
+        ("Liberated".into(), Better)
     } else if s.was_free(jerusalem) {
-        ("Held for a time".into(), AsHistory)
+        ("Held briefly".into(), AsHistory)
     } else {
-        ("Never held".into(), AsHistory)
+        ("Never taken".into(), AsHistory)
     };
     measure(
         "Jerusalem",
         yours,
-        "Whether the rebels ever held it is disputed; their coins pray for its freedom",
+        "Rebels minted coins for its freedom; historians debate if they held it",
         verdict,
     );
 
@@ -153,9 +150,9 @@ pub fn reckon(s: &GameState) -> Option<Reckoning> {
         Worse
     };
     measure(
-        "Rome's dead",
+        "Roman losses",
         format!("{dead} bands"),
-        "So many that Hadrian left 'I and the legions are well' out of his letter to the Senate",
+        "Heavy enough that Hadrian dropped 'I and the legions are well' to the Senate",
         verdict,
     );
 
@@ -169,27 +166,27 @@ pub fn reckon(s: &GameState) -> Option<Reckoning> {
     };
     let burned = match s.razed {
         0 => String::new(),
-        1 => ", one place burned in revenge".into(),
-        n => format!(", {n} places burned in revenge"),
+        1 => ", 1 razed".into(),
+        n => format!(", {n} razed"),
     };
     measure(
-        "The villages",
-        format!("Goodwill {goodwill} of {GOODWILL} at the start{burned}"),
-        "985 villages razed, Dio says, and Judea left almost a desert",
+        "Villages",
+        format!("Support {goodwill}/{GOODWILL}{burned}"),
+        "Cassius Dio reports 985 villages razed and Judea depopulated",
         verdict,
     );
 
     let akiva = if s.marked(Mark::FreedAkiva) {
-        ("Freed from Caesarea".into(), Better)
+        ("Rescued from Caesarea".into(), Better)
     } else if s.dilemmas_seen & crate::dilemma::Dilemma::Akiva.bit() != 0 {
-        ("Died at Caesarea".into(), AsHistory)
+        ("Executed at Caesarea".into(), AsHistory)
     } else {
-        ("Still free when the war ended".into(), AsHistory)
+        ("Never captured".into(), AsHistory)
     };
     measure(
         "Rabbi Akiva",
         akiva.0,
-        "Flayed at Caesarea for teaching Torah in public",
+        "Executed at Caesarea for teaching Torah under Hadrian's ban",
         akiva.1,
     );
 
@@ -203,8 +200,8 @@ pub fn reckon(s: &GameState) -> Option<Reckoning> {
     };
     measure(
         "Legitimacy",
-        format!("{legitimacy} of {TARGET}"),
-        "Coins, courts and land leases in the Nasi's name, for a time",
+        format!("{legitimacy}/{TARGET}"),
+        "Issued coins, land leases, and courts in Shimon's name for three years",
         verdict,
     );
 
@@ -218,37 +215,34 @@ pub fn reckon(s: &GameState) -> Option<Reckoning> {
         .sum::<i32>();
     let (title, text) = match outcome {
         Outcome::Established => (
-            "Year One of the Redemption of Israel",
-            "Your coins pass from hand to hand and your courts sit in the open. Severus holds \
-             the coast and writes to Hadrian for more legions. The worst may still be to come, \
-             but for now there is a Jewish state in Judea.",
+            "Year One of the Redemption",
+            "Your coins circulate and courts sit in the open. Severus holds the coast and calls \
+             for reinforcements, but for now an independent Judea stands.",
         ),
         Outcome::Crushed => (
-            "The revolt is broken",
-            "The last bands are scattered into the desert caves, with their letters and the \
-             keys to houses they will not see again. It ended sooner than it did in history.",
+            "Revolt Crushed",
+            "The last bands scatter into the desert caves, ending sooner than the historical \
+             revolt of 132-135 CE.",
         ),
         _ if score >= 3 => (
-            "Hadrian counts the cost",
-            "Severus holds the valleys but not the war. In Rome, senators ask whether Judea is \
-             worth another legion, and the emperor's letters grow short. History never came \
-             this close.",
+            "Hadrian Counts the Cost",
+            "Severus controls the valleys, not the war. Roman losses mount and the Senate \
+             questions the price - further than the revolt reached in history.",
         ),
         _ if score >= 1 => (
-            "Betar holds out",
-            "Severus never offered battle and starved the country valley by valley, as he did \
-             in history. But the revolt is in better shape than his was, and the summer is \
-             still to come.",
+            "Betar Holds",
+            "Severus avoided open battle and starved the countryside, as in history, but your \
+             revolt remains stronger than Bar Kokhba's did.",
         ),
         _ if score == 0 => (
             "Betar is besieged",
-            "Severus never offered battle. Valley by valley he starved the country out, and now \
-             his legions dig in around Betar. So it went in history.",
+            "Severus avoided open battle, starved the valleys one by one, and dug in around \
+             Betar - just as in 135 CE.",
         ),
         _ => (
-            "Worse than history",
-            "Severus has the country, and the revolt holds less of it than it did in history. \
-             His legions dig in around what is left.",
+            "Worse Than History",
+            "Severus broke the countryside faster than in 135 CE. Roman legions close around \
+             what remains.",
         ),
     };
     Some(Reckoning {

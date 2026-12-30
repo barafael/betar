@@ -327,41 +327,40 @@ fn blocks(s: &GameState, r: RegionId, intents: &[Intent]) -> Vec<Block> {
                 ROMAN,
                 (reg.cut && reg.garrison > 0).then(|| {
                     (
-                        format!("cut off, starving -{STARVING}"),
+                        format!("cut off (-{STARVING}/mo)"),
                         ROMAN,
-                        "An ambush cut its supply this month",
+                        "Supply cut by a nearby ambush.",
                     )
                 }),
             ),
         ),
         Stat(
             "Exposure",
-            Some("How clearly the Romans see you here"),
+            Some(
+                "Roman visibility. 0-1: hidden (surprise ambushes). 4-5: columns attack on arrival.",
+            ),
             Value::Pips(reg.exposure, MAX_EXPOSURE, ROMAN, Some(seen(reg).into())),
         ),
         Stat(
             "Tunnels",
-            None,
+            Some("Better cover and harder to find. Deep tunnels (2+) can be smoked out if found."),
             Value::Pips(reg.tunnels, MAX_TUNNELS, INK, None),
         ),
         Stat(
             "Support",
-            None,
+            Some("Village goodwill. Spent by foraging and recruiting."),
             Value::Pips(reg.support, MAX_SUPPORT, JUDEAN, None),
         ),
         Stat(
             "Noise",
-            Some(
-                "What the Romans hear of here, even from hiding. Draws columns; fades by 1 \
-                 a month.",
-            ),
+            Some("Draws columns even while hidden. Fades 1/month."),
             Value::Pips(reg.noise, MAX_NOISE, ROMAN, None),
         ),
         Stat(
             "Wrath",
             Some(
-                "Where Rome bled. It comes back to avenge its dead, whether or not it sees \
-                 you; finding no one, it burns the villages. Fades by 1 a month.",
+                "Roman retaliation where they lost men. Draws columns; if empty, Rome razes \
+                 villages (-1 support). Fades 1/month.",
             ),
             Value::Pips(reg.wrath, MAX_WRATH, ROMAN, None),
         ),
@@ -369,12 +368,9 @@ fn blocks(s: &GameState, r: RegionId, intents: &[Intent]) -> Vec<Block> {
     if reg.down > 0 {
         b.push(Stat(
             "Air",
-            Some(
-                "The longer the bands stay down in the tunnels, the staler the air, and the \
-                 easier they are to find.",
-            ),
+            Some("Staying underground fouls tunnel air (+5% find chance/month, max +20%)."),
             Value::Text(
-                format!("stale, {} months: +{}% to be found", reg.down, reg.stale()),
+                format!("stale ({} mo): +{}% find chance", reg.down, reg.stale()),
                 ROMAN,
             ),
         ));
@@ -383,34 +379,31 @@ fn blocks(s: &GameState, r: RegionId, intents: &[Intent]) -> Vec<Block> {
         let finds = s.search_finds(r);
         b.push(Say {
             text: format!(
-                "A Roman search this month {} find you",
-                if finds { "would" } else { "would not" }
+                "Roman search this month: {}",
+                if finds { "finds you" } else { "misses you" }
             ),
             size: 14.0,
             color: if finds { ROMAN } else { FADED },
             bold: false,
             tip: Some(format!(
-                "Rome's dice for this month are known. The odds were {}%.",
+                "This month's search roll is fixed ({}% chance).",
                 s.search_chance(r)
             )),
         });
         b.push(Rule);
         b.push(heading(
-            "Each month",
-            Some(
-                "What the bands here do month after month, as the month passes to the \
-                 Romans. Costs no order, but in a month you give an order here, it rests.",
-            ),
+            "Standing work",
+            Some("Runs at month end unless you give an order here. Costs no order."),
         ));
         b.push(Postures(reg.posture));
         let mut said = posture_preview(s, r, reg.posture);
         if reg.acted {
-            said = format!("Resting this month: an order was given here. {said}");
+            said = format!("Paused this month (order given). {said}");
         }
         b.push(say(said, 14.0, INK));
     }
     b.push(Rule);
-    b.push(heading(format!("Orders, {ORDERS} a month"), None));
+    b.push(heading(format!("Orders ({ORDERS}/month)"), None));
     for (n, order) in Order::SIMPLE.into_iter().enumerate() {
         let title = format!("{}   {}", n + 1, order.name());
         match preview(s, r, order) {
@@ -429,34 +422,24 @@ fn blocks(s: &GameState, r: RegionId, intents: &[Intent]) -> Vec<Block> {
     {
         b.push(Rule);
         b.push(heading(
-            "Lie in wait on the road to   (T, then 1-9)",
-            Some(
-                "Quiet until it springs: the first column to walk the road during the Roman \
-                 phase is struck, as from hiding. If none comes, the order is spent.",
-            ),
+            "Trap a road   (T, 1-9)",
+            Some("Quiet. Surprise-attacks the first Roman column to use this road this month."),
         ));
         for (k, road) in r.neighbors().enumerate() {
             let (said, color) = match rome::foretold_on(s, intents, r, road) {
                 Some(c) => {
                     let (kill, lose) = s.trap_odds(r, road, c.strength).sure();
-                    let wary = if s.wary(r, road) {
-                        ", in battle order"
-                    } else {
-                        ""
-                    };
+                    let wary = if s.wary(r, road) { " [alert]" } else { "" };
                     (
                         format!(
-                            "a column of {} comes{wary}: kill {kill}, lose {lose}",
+                            "column ({}) coming{wary}: kill {kill}, lose {lose}",
                             c.strength
                         ),
                         ROMAN,
                     )
                 }
-                None if s.wary(r, road) => (
-                    "no column foretold; Rome is wary of this road".into(),
-                    FADED,
-                ),
-                None => ("no column foretold".into(), FADED),
+                None if s.wary(r, road) => ("none expected (road alert)".into(), FADED),
+                None => ("none expected".into(), FADED),
             };
             b.push(Trap(
                 format!("{} {}", k + 1, road.name()),
@@ -470,10 +453,7 @@ fn blocks(s: &GameState, r: RegionId, intents: &[Intent]) -> Vec<Block> {
         .any(|to| preview(s, r, betar_rules::Order::March { to, count: 1 }).is_ok())
     {
         b.push(Rule);
-        b.push(heading(
-            "March to   (M, the place, then 1 half or 2 all)",
-            None,
-        ));
+        b.push(heading("March   (M, place, 1 half / 2 all)", None));
         let [half, all] = crate::keys::march_counts(reg.fighters);
         for (k, to) in r.paths().enumerate() {
             let go = |count: i32, what: &str| {
@@ -759,16 +739,16 @@ fn caption(
                 });
             };
             if over {
-                keyed(p, "A war of your own   (Enter)", "", Ask::Leave);
+                keyed(p, "Play the war   (Enter)", "", Ask::Leave);
             } else {
                 keyed(p, "Next", "Right arrow", Ask::Step);
                 keyed(
                     p,
-                    if paused { "Go on" } else { "Pause" },
+                    if paused { "Resume" } else { "Pause" },
                     "Space",
                     Ask::Pause,
                 );
-                keyed(p, "Leave", "Esc", Ask::Leave);
+                keyed(p, "Exit", "Esc", Ask::Leave);
             }
         },
     );
@@ -779,19 +759,12 @@ fn caption(
         }
         if let Some((title, answer)) = &now.choice {
             p.spawn(hud::rule());
-            p.spawn(line(
-                &fonts,
-                "The month's choice",
-                false,
-                13.0,
-                FADED,
-                false,
-            ));
+            p.spawn(line(&fonts, "Historical event", false, 13.0, FADED, false));
             p.spawn(line(&fonts, title, true, 16.0, INK, false));
             if let Some(answer) = answer {
                 p.spawn(line(
                     &fonts,
-                    &format!("Answered: {answer}"),
+                    &format!("Choice: {answer}"),
                     false,
                     14.0,
                     INK,

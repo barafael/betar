@@ -17,7 +17,7 @@ pub fn holder_look(holder: Holder) -> (&'static str, Color) {
     match holder {
         Holder::Rebels => ("Free", JUDEAN),
         Holder::Romans => ("Roman", ROMAN),
-        Holder::Nobody => ("No one's", FADED),
+        Holder::Nobody => ("Unheld", FADED),
     }
 }
 

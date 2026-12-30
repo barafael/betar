@@ -312,7 +312,10 @@ impl Default for GameState {
             outcome: None,
             roman_losses: 0,
             rebel_losses: 0,
-            log: vec![(1, "Hadrian has left the East. The time has come.".into())],
+            log: vec![(
+                1,
+                "132 CE. Hadrian leaves the East; Judea rises under Shimon ben Kosiba.".into(),
+            )],
             clashes: vec![],
             seed: 1,
             silver: 0,

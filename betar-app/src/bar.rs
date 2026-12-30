@@ -75,7 +75,7 @@ fn bits(session: &Session, screen: &Screen) -> Vec<Bit> {
     let s = session.state();
     let last = s.last_month();
     let mut bits = vec![
-        Bit::Bold(format!("Month {} of {last}", s.month.min(last)), INK, 19.0),
+        Bit::Bold(format!("Month {}/{last}", s.month.min(last)), INK, 19.0),
         Bit::Line,
     ];
     if let Some(t) = s.train() {
@@ -83,7 +83,7 @@ fn bits(session: &Session, screen: &Screen) -> Vec<Bit> {
             "Supply train",
             format!("{} at {}", t.strength, t.at.name()),
             ROMAN,
-            Some("Destroy it before it reaches Jerusalem".into()),
+            Some("Destroy before it reaches Jerusalem.".into()),
         ));
     } else {
         bits.push(Bit::Stat(
@@ -96,7 +96,7 @@ fn bits(session: &Session, screen: &Screen) -> Vec<Bit> {
             "",
             format!("{:+}", s.legitimacy_income()),
             FADED,
-            Some("Each month, from the places where your banner flies".into()),
+            Some("Monthly income from liberated regions.".into()),
         ));
     }
     bits.push(Bit::Line);
@@ -107,7 +107,7 @@ fn bits(session: &Session, screen: &Screen) -> Vec<Bit> {
         format!("{net:+}"),
         if net < 0 { ROMAN } else { FADED },
         Some(format!(
-            "Harvest {}, eaten {}",
+            "Harvest {} / upkeep {}",
             s.grain_income(),
             s.upkeep()
         )),
@@ -117,7 +117,7 @@ fn bits(session: &Session, screen: &Screen) -> Vec<Bit> {
         "Weapons",
         s.arms.to_string(),
         INK,
-        Some("Taken from fallen Romans. Recruits need them.".into()),
+        Some("Looted from Romans. Spent to arm recruits.".into()),
     ));
     bits.push(Bit::Line);
     if s.goal == Goal::War {
@@ -126,8 +126,7 @@ fn bits(session: &Session, screen: &Screen) -> Vec<Bit> {
             s.silver.to_string(),
             INK,
             Some(format!(
-                "Taken from fallen Romans, and overstruck as your own coins: \
-                 minting costs {MINT_COST}."
+                "Looted from Romans. Spend {MINT_COST} to overstrike coins in liberated regions."
             )),
         ));
         bits.push(Bit::Line);
@@ -141,7 +140,7 @@ fn bits(session: &Session, screen: &Screen) -> Vec<Bit> {
         .dilemma
         .filter(|_| screen.dilemma_aside && s.outcome.is_none())
     {
-        bits.push(Bit::Decide(format!("Decide: {}", p.title())));
+        bits.push(Bit::Decide(format!("Event: {}", p.title())));
         bits.push(Bit::Line);
     }
     bits.push(Bit::Help);
@@ -248,7 +247,7 @@ fn spawn_bit(p: &mut ChildSpawnerCommands, fonts: &Fonts, bit: &Bit) {
         Bit::Help => {
             p.spawn((
                 hud::button(Lit::plain(), UiRect::axes(Val::Px(8.0), Val::Px(2.0))),
-                Tip("How the war is fought (F1)".into()),
+                Tip("Help (F1)".into()),
             ))
             .with_child(text(fonts, "?", false, 17.0, INK))
             .observe(|_: On<PointerClick>, mut screen: ResMut<Screen>| {
@@ -301,7 +300,7 @@ fn end(
                 },
                 BackgroundColor(PAPER.with_alpha(0.96)),
                 BorderColor::all(ui::EDGE),
-                children![text(&fonts, "The Romans are moving...", true, 20.0, ROMAN)],
+                children![text(&fonts, "Roman turn...", true, 20.0, ROMAN)],
             ));
         }
         Corner::Button => {
@@ -318,7 +317,7 @@ fn end(
                     align_items: AlignItems::Center,
                     ..default()
                 })
-                .with_child(text(&fonts, "End the month", true, 22.0, PAPER))
+                .with_child(text(&fonts, "End month", true, 22.0, PAPER))
                 .observe(
                     |_: On<PointerClick>,
                      mut session: ResMut<Session>,

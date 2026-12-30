@@ -74,13 +74,13 @@ impl RegionId {
 
     pub fn blurb(self) -> &'static str {
         match self {
-            Caesarea => "Herod's harbor, seat of the governor. Roman reinforcements land here.",
-            Shephelah => "Green lowlands riddled with hiding tunnels. The richest farmland.",
-            Betar => "The hilltop stronghold of Bar Kokhba.",
-            Jerusalem => "The ruined holy city, now the camp of Legio X Fretensis.",
-            Herodium => "Herod's palace-fortress inside an artificial mountain.",
-            EinGedi => "Palm oasis on the Dead Sea, famous for its dates and balsam.",
-            BethHoron => "The steep ascent to Jerusalem. Here the rebels of 66 destroyed a legion.",
+            Caesarea => "Herod's port and seat of the Roman governor. Reinforcements land here.",
+            Shephelah => "Chalk foothills riddled with hiding tunnels. Judea's richest farmland.",
+            Betar => "Walled hilltop southwest of Jerusalem. Bar Kokhba's headquarters.",
+            Jerusalem => "Ruined since 70 CE; now the camp of Legio X Fretensis.",
+            Herodium => "Herod's hilltop palace-fortress, used by the rebels as a command post.",
+            EinGedi => "Dead Sea oasis of dates and royal balsam, held as a rebel port.",
+            BethHoron => "Steep pass to Jerusalem. Judeans ambushed Legio XII here in 66 CE.",
         }
     }
 

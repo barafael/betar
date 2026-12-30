@@ -118,8 +118,8 @@ pub fn hotkeys(
                     session.answer(k as u8);
                     screen.dilemma_aside = false;
                 }
-                Some(c) => refuse(c.label, "cannot be paid"),
-                None => refuse("that choice", format!("there are only {}", choices.len())),
+                Some(c) => refuse(c.label, "cannot afford"),
+                None => refuse("choice", format!("only {} options", choices.len())),
             }
         } else if escape {
             screen.dilemma_aside = true;
@@ -130,7 +130,7 @@ pub fn hotkeys(
         *prompt = Prompt::None;
         if !session.end_month() {
             screen.dilemma_aside = false;
-            info!("The month's dilemma is still open.");
+            info!("Unresolved event this month.");
         }
         return;
     }
@@ -172,7 +172,7 @@ pub fn hotkeys(
                 {
                     *prompt = Prompt::Trap;
                 } else {
-                    refuse("lie in wait", "no road can be watched from here now");
+                    refuse("trap", "no road can be trapped here");
                 }
             } else if keys.just_pressed(KeyCode::KeyM) {
                 if r.paths()
@@ -180,7 +180,7 @@ pub fn hotkeys(
                 {
                     *prompt = Prompt::March;
                 } else {
-                    refuse("march", "no bands here can march now");
+                    refuse("march", "no bands here can march");
                 }
             } else if let Some(k) = digit.filter(|&k| k < 4) {
                 if shift {

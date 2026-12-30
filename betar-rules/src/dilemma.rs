@@ -160,29 +160,29 @@ fn strongest(s: &GameState) -> RegionId {
 impl Pending {
     pub fn title(self) -> &'static str {
         match self.dilemma {
-            Dilemma::Tekoa => "The men of Tekoa",
-            Dilemma::EinGediGrain => "The grain of Ein Gedi",
-            Dilemma::FourSpecies => "The four species",
-            Dilemma::Star => "A star from Jacob",
-            Dilemma::Deserter => "A deserter from the Tenth",
-            Dilemma::Refugees => "Families at the caves",
-            Dilemma::Overstrike => "Roman silver in the markets",
-            Dilemma::Harvest => "The harvest",
-            Dilemma::StaleAir => "Bad air below",
-            Dilemma::FlawedBlades => "The flawed blades",
-            Dilemma::Hilltops => "The heights",
-            Dilemma::Diaspora => "Silver from the diaspora",
-            Dilemma::Informers => "Severus pays informers",
-            Dilemma::Gentiles => "Strangers who would fight",
-            Dilemma::Prisoners => "Roman prisoners",
-            Dilemma::TekoaInforms => "The burned of Tekoa",
-            Dilemma::TekoaReturns => "Tekoa comes back",
-            Dilemma::StarFalters => "Where is the Redemption?",
-            Dilemma::CaveFamilies => "The families in the caves",
-            Dilemma::RefugeesCaught => "The families you sent on",
-            Dilemma::StrangersPay => "The strangers want their share",
+            Dilemma::Tekoa => "Shirkers of Tekoa",
+            Dilemma::EinGediGrain => "Grain at Ein Gedi",
+            Dilemma::FourSpecies => "The Four Species",
+            Dilemma::Star => "Son of the Star",
+            Dilemma::Deserter => "Deserter from Legio X",
+            Dilemma::Refugees => "Refugees at the Caves",
+            Dilemma::Overstrike => "Roman Silver",
+            Dilemma::Harvest => "The Barley Harvest",
+            Dilemma::StaleAir => "Foul Air Below",
+            Dilemma::FlawedBlades => "Rejected Weapons",
+            Dilemma::Hilltops => "Fortify the Heights",
+            Dilemma::Diaspora => "Diaspora Silver",
+            Dilemma::Informers => "Roman Informers",
+            Dilemma::Gentiles => "Foreign Volunteers",
+            Dilemma::Prisoners => "Roman Prisoners",
+            Dilemma::TekoaInforms => "Tekoa Retaliates",
+            Dilemma::TekoaReturns => "Tekoa Returns",
+            Dilemma::StarFalters => "Son of the Lie",
+            Dilemma::CaveFamilies => "Sons of the Caves",
+            Dilemma::RefugeesCaught => "Refugees Captured",
+            Dilemma::StrangersPay => "Mercenaries Demand Pay",
             Dilemma::EinGediCommanders => "Yehonatan and Masabala",
-            Dilemma::Akiva => "Rabbi Akiva is taken",
+            Dilemma::Akiva => "Rabbi Akiva Arrested",
         }
     }
 
@@ -190,96 +190,95 @@ impl Pending {
         let at = self.at.name();
         match self.dilemma {
             Dilemma::Tekoa => format!(
-                "Men of Tekoa near {at} have gone home to mend their roofs instead of serving. \
-                 A letter of the Nasi threatens to burn the houses of any Tekoan found shirking."
+                "Men from Tekoa near {at} went home to repair their roofs instead of serving. \
+                 Your officers urge burning their houses to enforce the draft, as a surviving \
+                 letter of Bar Kokhba threatens."
             ),
-            Dilemma::EinGediGrain => "The commanders at Ein Gedi sit, eat and drink from the \
-                 goods of the house of Israel, a letter complains, and care nothing for their \
-                 brothers. Their storehouses are full."
+            Dilemma::EinGediGrain => "Ein Gedi's storehouses are full, yet its commanders send no \
+                 grain - 'eating and drinking from the goods of Israel,' as Bar Kokhba's real \
+                 letter from Nahal Hever accused them."
                 .into(),
-            Dilemma::FourSpecies => "Sukkot is near. The camp asks for palm branches, citrons, \
-                 myrtle and willow, to be brought up from Ein Gedi for the festival."
+            Dilemma::FourSpecies => "Sukkot approaches. Even at war, Bar Kokhba sent runners to \
+                 Ein Gedi for palm branches, citrons, myrtle, and willow so the camp could keep \
+                 the festival."
                 .into(),
-            Dilemma::Star => "Rabbi Akiva has called the Nasi the star that steps forth from \
-                 Jacob, the King Messiah. Rabbi Yohanan ben Torta answers that grass will grow \
-                 from Akiva's cheeks before the son of David comes."
+            Dilemma::Star => "Rabbi Akiva hails Shimon ben Kosiba as Bar Kokhba ('Son of the \
+                 Star', Numbers 24:17), the Messiah. Rabbi Yohanan ben Torta scoffs: 'Grass will \
+                 grow from your cheeks before the son of David comes.'"
                 .into(),
             Dilemma::Deserter => format!(
-                "A soldier of Legio X Fretensis slips out of {at} and offers his sword, and \
-                 what he knows of the camp. He may be what he says."
+                "A soldier of Legio X Fretensis slips out of {at}, offering weapons and camp \
+                 intelligence. He could be a Roman spy."
             ),
             Dilemma::Refugees => format!(
-                "Families from the villages Rome has burned come to the hiding places at {at}, \
-                 with their keys, their deeds, and nothing to eat."
+                "Families from razed villages arrive at {at} carrying house keys and land deeds \
+                 (like Babatha's archive later found in Nahal Hever), asking for shelter and food."
             ),
-            Dilemma::Overstrike => "Denarii and tetradrachms with Hadrian's head pass through \
-                 the markets of the Shephelah. Struck again, they would carry the temple and \
-                 'For the Freedom of Jerusalem'."
+            Dilemma::Overstrike => "Hadrian's silver denarii circulate in the Shephelah. Every \
+                 Bar Kokhba silver coin was overstruck on Roman currency with the Temple facade \
+                 and 'For the Freedom of Jerusalem'."
                 .into(),
             Dilemma::Harvest => format!(
-                "The barley stands ripe in {at}. The villagers cannot bring it in alone before \
-                 the Romans come through."
+                "Barley is ripe in {at}. Villagers cannot bring it in before Roman patrols sweep \
+                 the fields."
             ),
             Dilemma::StaleAir => format!(
-                "The bands at {at} have been below so long that lamps gutter in the tunnels. \
-                 New air shafts would help, but they show from the hillside."
+                "Oil lamps gutter in the cramped chalk tunnels under {at}. New air shafts will \
+                 clear the air, though Roman scouts may spot them."
             ),
-            Dilemma::FlawedBlades => "The smiths forge the weapons Rome demands of them a \
-                 little badly, so that they are rejected and left with the makers, as Dio tells. \
-                 A stack of rejected blades waits in the villages."
+            Dilemma::FlawedBlades => "Before the revolt, Judean smiths deliberately forged Roman \
+                 weapon quotas badly so inspectors would reject and leave them behind (Cassius \
+                 Dio). A cache is ready."
                 .into(),
             Dilemma::Hilltops => format!(
-                "The bands at {at} could take the heights around them and fortify them with \
-                 walls and passages underground, as Dio says the rebels did everywhere."
+                "Fighters at {at} can wall the hilltops and link them with underground passages \
+                 - a hallmark of the revolt - though building draws notice."
             ),
-            Dilemma::Diaspora => "Messengers from the Jews of Egypt and Cyprus come with \
-                 silver. They would have it known that they stand with Israel."
+            Dilemma::Diaspora => "Envoys from Egypt and Cyprus bring silver. Their communities \
+                 were devastated in the Kitos War (115-117 CE), yet supporters still send funds."
                 .into(),
             Dilemma::Informers => {
-                format!("Severus pays for news. In the villages around {at}, someone is talking.")
+                format!(
+                    "Severus pays heavily for intelligence. Someone in the villages near {at} is \
+                     informing on your tunnels."
+                )
             }
             Dilemma::Gentiles => format!(
-                "Men of other nations come to {at}, eager for the spoils, as Dio says many did. \
-                 They want silver first."
+                "Non-Jewish volunteers arrive at {at} looking for Roman plunder (Cassius Dio \
+                 notes many outsiders joined the revolt). They want silver up front."
             ),
-            Dilemma::Prisoners => format!(
-                "The bands at {at} hold Roman prisoners taken in the fighting. Their friends \
-                 would pay for them."
-            ),
+            Dilemma::Prisoners => {
+                format!("Fighters at {at} hold captured legionaries. Their comrades offer ransom.")
+            }
             Dilemma::TekoaInforms => format!(
-                "Men of Tekoa whose houses were burned have been seen at the Roman camp, \
-                 talking. They know the paths around {at}."
+                "Tekoans whose houses you burned have gone to the Roman camp. They know the hill \
+                 tracks around {at}."
             ),
             Dilemma::TekoaReturns => format!(
-                "The roofs are mended. The men of Tekoa come back to the bands at {at}, and \
-                 bring their brothers."
+                "Their roofs repaired, the men of Tekoa return to {at}, bringing their brothers."
             ),
-            Dilemma::StarFalters => "Rome has heard of a messiah, and Severus asks after \
-                 Betar. In the villages, men ask why the Redemption tarries. In later years \
-                 the rabbis would call the Nasi Bar Koziba, the son of the lie."
+            Dilemma::StarFalters => "Rome has heard of a Jewish messiah, and Severus focuses on \
+                 Betar. Villagers begin to doubt; later rabbinic texts would call Shimon 'Bar \
+                 Koziba', Son of the Lie."
                 .into(),
             Dilemma::CaveFamilies => format!(
-                "The families you took in hide in the caves above the gorges near {at}, with \
-                 their deeds, their letters and their keys, as the finds in the Cave of Letters \
-                 show. Their sons ask to fight."
+                "The families you sheltered hold out in cliff caves near {at}. Their young men \
+                 ask for weapons to fight."
             ),
             Dilemma::RefugeesCaught => format!(
-                "A Roman patrol caught the families you sent on. Under the lash, they told of \
-                 the hiding places at {at}."
+                "A Roman patrol captured the families you turned away. Under interrogation, they \
+                 revealed the hideouts at {at}."
             ),
             Dilemma::StrangersPay => format!(
-                "The strangers who fight at {at} want their share of spoils not yet taken, and \
-                 say so loudly."
+                "The foreign mercenaries at {at} demand their promised share of plunder now."
             ),
-            Dilemma::EinGediCommanders => "Yehonatan and Masabala, the commanders at Ein \
-                 Gedi, answer the Nasi's threats: they have sent what they can. A letter of the \
-                 Nasi to them survives: 'you sit, eat and drink... and care nothing for your \
-                 brothers'. Their men grumble."
+            Dilemma::EinGediCommanders => "Yehonatan and Masabala, Bar Kokhba's historical \
+                 commanders at Ein Gedi, reply that they have sent all they can. Their men \
+                 resent your threats."
                 .into(),
             Dilemma::Akiva => format!(
-                "Rabbi Akiva has been taken for teaching Torah in public, against Hadrian's \
-                 ban, and is held at Caesarea. The sources differ on when. The bands at {at} \
-                 could try to free him."
+                "Romans arrest Rabbi Akiva for teaching Torah in public under Hadrian's ban and \
+                 hold him in Caesarea. Fighters at {at} could raid the prison, at heavy cost."
             ),
         }
     }
@@ -302,281 +301,275 @@ impl Pending {
                         Noise(1),
                         Mark(self::Mark::BurnedTekoa),
                     ],
-                    format!("Houses burn near {at}. The men of Tekoa return to the ranks."),
+                    format!("Houses burned near {at}; Tekoan recruits return."),
                 ),
                 c(
-                    "Let them mend their roofs",
+                    "Let them stay home",
                     &[Support(1), Legitimacy(-1), Mark(self::Mark::SparedTekoa)],
-                    "The Tekoans stay home. Some say the Nasi has gone soft.".into(),
+                    "Tekoans stay home; discipline slips.".into(),
                 ),
             ],
             Dilemma::EinGediGrain => vec![
                 c(
-                    "Threaten them",
+                    "Threaten the commanders",
                     &[Grain(4), Support(-2), Mark(self::Mark::ThreatenedEinGedi)],
-                    "Ein Gedi sends grain, and resentment with it.".into(),
+                    "Ein Gedi sends grain under threat.".into(),
                 ),
                 c(
-                    "Pay in silver",
+                    "Buy the grain",
                     &[Silver(-2), Grain(3)],
-                    "Ein Gedi sells its grain to the cause.".into(),
+                    "Ein Gedi sells grain to the army.".into(),
                 ),
                 c(
-                    "Trust their loyalty",
+                    "Leave it to them",
                     &[Support(1)],
-                    "The storehouses of Ein Gedi stay shut, for now.".into(),
+                    "Ein Gedi keeps its grain.".into(),
                 ),
             ],
             Dilemma::FourSpecies => vec![
                 c(
-                    "Send for them",
+                    "Send runners to Ein Gedi",
                     &[Legitimacy(2), Grain(-2), Noise(2)],
-                    "The festival is kept in the camp, with palms from Ein Gedi.".into(),
+                    "Four species brought from Ein Gedi for Sukkot.".into(),
                 ),
                 c(
-                    "Not this year",
+                    "Skip it this year",
                     &[Legitimacy(-1)],
-                    "Sukkot passes without the four species.".into(),
+                    "Sukkot passes unobserved.".into(),
                 ),
             ],
             Dilemma::Star => vec![
                 c(
-                    "Be the Son of the Star",
+                    "Accept the title Bar Kokhba",
                     &[Legitimacy(4), Noise(3), Wrath(3), Mark(self::Mark::Messiah)],
-                    "Bar Kokhba, they call him now. Rome hears of a messiah.".into(),
+                    "Shimon takes the title Bar Kokhba. Word reaches Rome.".into(),
                 ),
                 c(
-                    "Stay Nasi of Israel",
+                    "Remain Nasi of Israel",
                     &[Legitimacy(1), Support(1)],
-                    "Shimon ben Kosiba keeps his plain title.".into(),
+                    "Shimon keeps his plain title, Nasi of Israel.".into(),
                 ),
             ],
             Dilemma::Deserter => vec![
                 c(
                     "Take him in",
                     &[Arms(2), Exposure(1)],
-                    "The deserter brings blades, and the camp talks of him.".into(),
+                    "Legio X deserter brings arms and risk.".into(),
                 ),
-                c(
-                    "Turn him away",
-                    &[],
-                    "The deserter is sent off into the hills.".into(),
-                ),
+                c("Turn him away", &[], "Deserter turned away.".into()),
             ],
             Dilemma::Refugees => vec![
                 c(
-                    "Take them in",
+                    "Shelter and feed them",
                     &[Support(2), Grain(-3), Mark(self::Mark::TookRefugees)],
-                    format!("The families of the burned villages hide at {at}."),
+                    format!("Displaced families sheltered at {at}."),
                 ),
                 c(
                     "Send them on",
                     &[Legitimacy(-1), Mark(self::Mark::TurnedRefugees)],
-                    "The families wander on toward the desert caves.".into(),
+                    "Displaced families sent toward the desert.".into(),
                 ),
             ],
             Dilemma::Overstrike => vec![
                 c(
-                    "Gather the coins",
+                    "Confiscate coins for minting",
                     &[Silver(3), Support(-1)],
-                    "Roman coins are gathered in the Shephelah for overstriking.".into(),
+                    "Roman silver seized in the Shephelah for overstriking.".into(),
                 ),
                 c(
-                    "Leave the markets be",
+                    "Leave the markets alone",
                     &[Support(1)],
-                    "The markets of the Shephelah trade on undisturbed.".into(),
+                    "Shephelah markets left undisturbed.".into(),
                 ),
             ],
             Dilemma::Harvest => vec![
                 c(
-                    "Send the bands to reap",
+                    "Send fighters to reap",
                     &[Grain(5), Exposure(2)],
-                    format!("The bands bring in the harvest of {at}, in plain view."),
+                    format!("Fighters reap the {at} harvest in the open."),
                 ),
                 c(
-                    "Let the villagers reap",
+                    "Leave it to the villagers",
                     &[Grain(2)],
-                    format!("The villagers of {at} bring in what they can."),
+                    format!("Villagers in {at} salvage what grain they can."),
                 ),
             ],
             Dilemma::StaleAir => vec![
                 c(
-                    "Cut new shafts",
+                    "Cut new air shafts",
                     &[Air, Noise(1)],
-                    format!("New air shafts are cut at {at}."),
+                    format!("Air shafts cut at {at}."),
                 ),
                 c(
-                    "Endure it",
+                    "Keep the shafts sealed",
                     &[],
-                    format!("The bands at {at} endure the air."),
+                    format!("Tunnels at {at} stay sealed."),
                 ),
             ],
             Dilemma::FlawedBlades => vec![
                 c(
-                    "Buy them all",
+                    "Buy the whole cache",
                     &[Silver(-2), Arms(4)],
-                    "The rejected blades are bought up and handed out.".into(),
+                    "Rejected Roman-quota weapons bought for the rebels.".into(),
                 ),
                 c(
-                    "Take what they spare",
+                    "Take only donations",
                     &[Arms(1)],
-                    "A few rejected blades find their way to the bands.".into(),
+                    "Smiths donate a few rejected blades.".into(),
                 ),
             ],
             Dilemma::Hilltops => vec![
                 c(
                     "Fortify the heights",
                     &[Tunnels(1), Exposure(1)],
-                    format!("The heights around {at} are walled and tunneled."),
+                    format!("Heights around {at} walled and tunneled."),
                 ),
                 c(
-                    "Stay on the move",
+                    "Stay mobile",
                     &[Exposure(-1)],
-                    format!("The bands at {at} keep moving."),
+                    format!("Bands at {at} stay on the move."),
                 ),
             ],
             Dilemma::Diaspora => vec![
                 c(
-                    "Accept it openly",
+                    "Welcome them openly",
                     &[Silver(3), Legitimacy(1), Noise(1)],
-                    "Silver from Egypt and Cyprus is welcomed openly.".into(),
+                    "Diaspora silver received openly.".into(),
                 ),
                 c(
-                    "Ask them to keep quiet",
+                    "Keep it quiet",
                     &[Silver(1)],
-                    "A little silver arrives, quietly.".into(),
+                    "A small, quiet gift of silver arrives.".into(),
                 ),
             ],
             Dilemma::Informers => vec![
                 c(
-                    "Outbid him",
+                    "Outbid Rome",
                     &[Silver(-2), Exposure(-1)],
-                    format!("The villages around {at} are paid for their silence."),
+                    format!("Villagers near {at} paid for silence."),
                 ),
                 c(
-                    "Make an example",
+                    "Execute the informer",
                     &[Support(-1), Exposure(-2), Noise(1)],
-                    format!("An informer is found near {at}, and an example made."),
+                    format!("Informer near {at} executed."),
                 ),
                 c(
-                    "Let it be",
+                    "Ignore it",
                     &[Exposure(1)],
-                    format!("Word of {at} reaches Severus."),
+                    format!("Informers near {at} report to Severus."),
                 ),
             ],
             Dilemma::Gentiles => vec![
                 c(
                     "Hire them",
                     &[Silver(-2), Fighters(3), Mark(self::Mark::HiredStrangers)],
-                    format!("Foreign fighters join the bands at {at}."),
+                    format!("Foreign mercenaries join at {at}."),
                 ),
                 c(
-                    "Only Israel fights for Israel",
+                    "Turn them away",
                     &[Legitimacy(1)],
-                    "The strangers are sent away.".into(),
+                    "Foreign volunteers turned away.".into(),
                 ),
             ],
             Dilemma::Prisoners => vec![
                 c(
                     "Ransom them",
                     &[Silver(3), Noise(1)],
-                    "The prisoners are ransomed.".into(),
+                    "Roman prisoners ransomed for silver.".into(),
                 ),
                 c(
-                    "Put them to digging",
+                    "Put them to work digging",
                     &[Tunnels(1)],
-                    format!("The prisoners dig tunnels at {at}."),
+                    format!("Prisoners dig tunnels at {at}."),
                 ),
             ],
             Dilemma::TekoaInforms => vec![
                 c(
                     "Hunt them down",
                     &[Fighters(-1), Support(-1), Exposure(-1)],
-                    format!("The talkers of Tekoa are hunted down in the hills around {at}."),
+                    format!("Tekoan informers hunted down near {at}."),
                 ),
                 c(
-                    "Let them talk",
+                    "Let them go",
                     &[Exposure(2), Wrath(2)],
-                    format!("The Romans learn the paths around {at}."),
+                    format!("Romans learn the paths around {at}."),
                 ),
             ],
             Dilemma::TekoaReturns => vec![
                 c(
                     "Arm them",
                     &[Arms(-2), Fighters(3)],
-                    format!("The men of Tekoa take up arms at {at}."),
+                    format!("Tekoan volunteers armed at {at}."),
                 ),
                 c(
-                    "Send them to the fields",
+                    "Assign them to harvest",
                     &[Grain(3), Support(1)],
-                    "The Tekoans bring in their fields for the bands.".into(),
+                    "Tekoans bring in grain for the revolt.".into(),
                 ),
             ],
             Dilemma::StarFalters => vec![
                 c(
-                    "Show them a sign",
+                    "Ride out openly",
                     &[Legitimacy(2), Noise(2), Wrath(2)],
-                    "The Nasi rides out in the open, and the villages cheer the star.".into(),
+                    "Bar Kokhba rides out openly to rally the villages.".into(),
                 ),
                 c(
-                    "Let them doubt",
+                    "Keep low and endure doubt",
                     &[Legitimacy(-3)],
-                    "The talk of a messiah fades, and with it some of the faith.".into(),
+                    "Messianic fervor cools.".into(),
                 ),
             ],
             Dilemma::CaveFamilies => vec![
                 c(
                     "Arm their sons",
                     &[Arms(-2), Fighters(2)],
-                    format!("The sons of the families in the caves join the bands at {at}."),
+                    format!("Refugee youths armed at {at}."),
                 ),
                 c(
-                    "Keep them hidden",
+                    "Keep them out of combat",
                     &[Support(1), Tunnels(1)],
-                    format!("The families widen the caves near {at}, and keep still."),
+                    format!("Refugees expand the caves near {at}."),
                 ),
             ],
             Dilemma::RefugeesCaught => vec![
                 c(
-                    "Abandon the outer tunnels",
+                    "Seal the outer tunnels",
                     &[Tunnels(-1), Exposure(-1)],
-                    format!("The bands at {at} seal the tunnels the families knew of."),
+                    format!("Compromised tunnels sealed at {at}."),
                 ),
                 c(
-                    "Hold and hope",
+                    "Hold position",
                     &[Exposure(2), Wrath(1)],
-                    format!("The bands at {at} stay where they are, and wait."),
+                    format!("Fighters at {at} hold their exposed tunnels."),
                 ),
             ],
             Dilemma::StrangersPay => vec![
                 c(
                     "Pay them",
                     &[Silver(-3)],
-                    format!("The strangers at {at} are paid."),
+                    format!("Mercenaries paid at {at}."),
                 ),
                 c(
-                    "Send them away",
+                    "Dismiss them",
                     &[Fighters(-3), Exposure(1)],
-                    format!("The strangers leave {at}, and talk on the way."),
+                    format!("Mercenaries leave {at}, exposing your camp."),
                 ),
             ],
             Dilemma::EinGediCommanders => vec![
                 c(
-                    "Demand more",
+                    "Demand more grain",
                     &[Grain(3), Support(-2)],
-                    "Another threatening letter goes down to Ein Gedi, and more grain comes \
-                     up."
-                    .into(),
+                    "More grain extracted from Ein Gedi under threat.".into(),
                 ),
                 c(
-                    "Ease off",
+                    "Back down",
                     &[Support(1)],
-                    "The Nasi lets Ein Gedi be.".into(),
+                    "Pressure on Ein Gedi eased.".into(),
                 ),
             ],
             Dilemma::Akiva => vec![
                 c(
-                    "Strike to free him",
+                    "Raid Caesarea to free him",
                     &[
                         Fighters(-3),
                         Noise(3),
@@ -584,15 +577,12 @@ impl Pending {
                         Legitimacy(2),
                         Mark(self::Mark::FreedAkiva),
                     ],
-                    format!(
-                        "Bands from {at} break into the prison at Caesarea and carry Rabbi \
-                         Akiva off into the hills."
-                    ),
+                    format!("Fighters from {at} break Rabbi Akiva out of Caesarea."),
                 ),
                 c(
-                    "Mourn him",
+                    "Do not attempt a rescue",
                     &[Legitimacy(-1)],
-                    "Rabbi Akiva is flayed at Caesarea, saying the Shema as he dies.".into(),
+                    "Rabbi Akiva is executed at Caesarea, reciting the Shema.".into(),
                 ),
             ],
         }
@@ -612,7 +602,7 @@ impl Pending {
 /// What a choice does, in words.
 pub fn describe(deltas: &[Delta]) -> String {
     if deltas.is_empty() {
-        return "Nothing changes".into();
+        return "No effect".into();
     }
     deltas
         .iter()
@@ -627,8 +617,8 @@ pub fn describe(deltas: &[Delta]) -> String {
             Delta::Exposure(n) => format!("{n:+} exposure"),
             Delta::Tunnels(n) => format!("{n:+} tunnels"),
             Delta::Air => "fresh air".into(),
-            Delta::Wrath(n) => format!("{n:+} Roman wrath"),
-            Delta::Mark(_) => "it will come back".into(),
+            Delta::Wrath(n) => format!("{n:+} wrath"),
+            Delta::Mark(_) => "later consequences".into(),
         })
         .collect::<Vec<_>>()
         .join(", ")

@@ -92,8 +92,7 @@ fn dialog(session: &Session, screen: &Screen) -> String {
     let s = session.state();
     if let Some(o) = s.outcome {
         let mut out = format!(
-            "Dialog: the game is over: {o:?}. Legitimacy {}, Roman bands lost {}, rebel bands \
-             lost {}.",
+            "Game over: {o:?}. Legitimacy {}, Roman losses {}, rebel losses {}.",
             s.legitimacy, s.roman_losses, s.rebel_losses
         );
         if let Some(r) = betar_rules::reckoning::reckon(s) {
@@ -109,14 +108,15 @@ fn dialog(session: &Session, screen: &Screen) -> String {
                 );
             }
         }
-        out.push_str("\n  Enter: rise again.");
+        out.push_str("\n  Enter: play again.");
         return out;
     }
     if screen.show_help {
         return match s.goal {
             Goal::War => format!(
-                "Dialog: Judea, 132 CE. Reach {TARGET} legitimacy within {MONTHS} months. \
-                 Do better than history. Enter: begin the war. B: the Beth Horon puzzle instead. H: watch the war as it went, a film. (F1 brings this back.)"
+                "Dialog: Betar: Judea, 132 CE. Reach {TARGET} legitimacy within {MONTHS} months. \
+                 Outperform history. Enter: start war. B: Beth Horon puzzle. H: historical replay. \
+                 (F1: help.)"
             ),
             Goal::Train { .. } => "Dialog: The Ascent of Beth Horon. Destroy the supply train \
                  before it reaches Jerusalem. Enter: begin."
@@ -126,7 +126,7 @@ fn dialog(session: &Session, screen: &Screen) -> String {
     if dilemma_shown(session, screen) {
         let p = s.dilemma.expect("a dilemma is shown");
         let mut out = format!(
-            "Dialog: a dilemma at {}: {}. {}",
+            "Dialog: Event at {}: {}. {}",
             p.at.name(),
             p.title(),
             p.text()
@@ -135,7 +135,7 @@ fn dialog(session: &Session, screen: &Screen) -> String {
             let can = if p.affordable(s, c) {
                 ""
             } else {
-                " (cannot be paid)"
+                " (cannot afford)"
             };
             let _ = write!(
                 out,
@@ -145,7 +145,7 @@ fn dialog(session: &Session, screen: &Screen) -> String {
                 dilemma::describe(&c.deltas)
             );
         }
-        out.push_str("\n  Esc: look at the map first (Enter brings it back).");
+        out.push_str("\n  Esc: check map first (Enter reopens).");
         return out;
     }
     String::new()
@@ -181,7 +181,7 @@ fn briefing(session: &Session, screen: &Screen) -> String {
             }
         }
         if let Some(t) = g.trap {
-            what.push(format!("lying in wait toward {}", t.name()));
+            what.push(format!("trap on {} road", t.name()));
         }
         let _ = write!(out, "\n  Tab {}: {}: {}.", i + 1, r.name(), what.join(", "));
     }
@@ -203,23 +203,23 @@ fn briefing(session: &Session, screen: &Screen) -> String {
         let _ = match i.to {
             Some(to) => write!(
                 out,
-                "\n  Rome means to march {strength} from {} to {} ({:?}).",
+                "\n  Roman forecast: {strength} {} -> {} ({:?}).",
                 i.from.name(),
                 to.name(),
                 i.why
             ),
             None => write!(
                 out,
-                "\n  Rome means to stay at {} with {strength} ({:?}).",
+                "\n  Roman forecast: {strength} stays at {} ({:?}).",
                 i.from.name(),
                 i.why
             ),
         };
     }
     if s.dilemma.is_some() && !dilemma_shown(session, screen) {
-        out.push_str("\n  The month's dilemma is still to be answered: Enter brings it up.");
+        out.push_str("\n  Unresolved event: Enter reopens.");
     }
-    out.push_str("\n  Tab: select a place. Space: end the month.");
+    out.push_str("\n  Tab: select region. Space: end month.");
     out
 }
 
@@ -230,16 +230,16 @@ fn place(session: &Session, r: RegionId, prompt: Prompt) -> String {
     let mut out = format!("Selected: {}.", r.name());
     match prompt {
         Prompt::Trap => {
-            out.push_str(" Lie in wait on which road? (Esc: back)");
+            out.push_str(" Trap which road? (Esc: back)");
             for (k, road) in r.neighbors().enumerate() {
                 let o = Order::Trap { road };
                 let said = preview(s, r, o).unwrap_or_else(|e| format!("not now: {e}"));
-                let foretold = match betar_rules::rome::foretold_on(s, session.forecast(), r, road)
+                let expected = match betar_rules::rome::foretold_on(s, session.forecast(), r, road)
                 {
-                    Some(c) => format!(" A column of {} is foretold to walk it.", c.strength),
-                    None => " No column is foretold on it.".into(),
+                    Some(c) => format!(" Column ({}) expected.", c.strength),
+                    None => " No column expected.".into(),
                 };
-                let _ = write!(out, "\n  {}: {}: {said}.{foretold}", k + 1, road.name());
+                let _ = write!(out, "\n  {}: {}: {said}{expected}", k + 1, road.name());
             }
             return out;
         }
@@ -268,11 +268,7 @@ fn place(session: &Session, r: RegionId, prompt: Prompt) -> String {
         Prompt::None => {}
     }
     if g.fighters > 0 {
-        let _ = write!(
-            out,
-            "\n  Work, month after month (now {}):",
-            g.posture.name()
-        );
+        let _ = write!(out, "\n  Standing work (now {}):", g.posture.name());
         for (k, p) in Posture::ALL.into_iter().enumerate() {
             let _ = write!(
                 out,
@@ -295,11 +291,11 @@ fn place(session: &Session, r: RegionId, prompt: Prompt) -> String {
         .paths()
         .any(|to| preview(s, r, Order::March { to, count: 1 }).is_ok());
     if trap {
-        out.push_str("\n    T: lie in wait on a road.");
+        out.push_str("\n    T: trap a road.");
     }
     if march {
         out.push_str("\n    M: march.");
     }
-    out.push_str("\n  Esc: let go of it. Tab: the next place.");
+    out.push_str("\n  Esc: deselect. Tab: next region.");
     out
 }
