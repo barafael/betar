@@ -1,13 +1,11 @@
-//! The interface, in egui.
+//! The interface, in egui. The labels over the world are Bevy's own: see
+//! `labels`.
 
-use crate::camera::View;
 use crate::session::{self, NewGame, Screen, Session};
-use crate::terrain::{BUILD, region_pos};
-use crate::units::ColumnView;
 use betar_rules::{
-    GameState, Goal, Holder, Kind, MAX_EXPOSURE, MAX_NOISE, MAX_SUPPORT, MAX_TUNNELS, MAX_WRATH,
+    GameState, Goal, Holder, MAX_EXPOSURE, MAX_NOISE, MAX_SUPPORT, MAX_TUNNELS, MAX_WRATH,
     MINT_COST, MONTHS, ORDERS, Order, Outcome, Posture, Region, RegionId, SEVERUS, STARVING,
-    TARGET, Why, dilemma, news, posture_preview, preview, rome,
+    TARGET, dilemma, news, posture_preview, preview, rome,
 };
 use bevy::prelude::*;
 use bevy_egui::{
@@ -18,14 +16,14 @@ use bevy_egui::{
     },
 };
 
-const INK: Color32 = Color32::from_rgb(0x3a, 0x28, 0x1a);
+pub(crate) const INK: Color32 = Color32::from_rgb(0x3a, 0x28, 0x1a);
 const FADED: Color32 = Color32::from_rgb(0x7d, 0x66, 0x4c);
-const PAPER: Color32 = Color32::from_rgb(0xe9, 0xdf, 0xc8);
-const ROMAN: Color32 = Color32::from_rgb(0x96, 0x26, 0x1c);
+pub(crate) const PAPER: Color32 = Color32::from_rgb(0xe9, 0xdf, 0xc8);
+pub(crate) const ROMAN: Color32 = Color32::from_rgb(0x96, 0x26, 0x1c);
 const JUDEAN: Color32 = Color32::from_rgb(0x2a, 0x45, 0x78);
 const EDGE: Color32 = Color32::from_rgb(0xb0, 0x92, 0x62);
 
-fn holder_look(holder: Holder) -> (&'static str, Color32) {
+pub(crate) fn holder_look(holder: Holder) -> (&'static str, Color32) {
     match holder {
         Holder::Rebels => ("Free", JUDEAN),
         Holder::Romans => ("Roman", ROMAN),
@@ -34,7 +32,7 @@ fn holder_look(holder: Holder) -> (&'static str, Color32) {
 }
 
 /// The keys for the simple orders, in the order of [`Order::SIMPLE`].
-fn seen(reg: &Region) -> &'static str {
+pub(crate) fn seen(reg: &Region) -> &'static str {
     if reg.hidden() { "hidden" } else { "seen" }
 }
 
@@ -46,9 +44,9 @@ impl Plugin for UiPlugin {
             EguiPrimaryContextPass,
             (
                 fit,
+                |mut taken: ResMut<Taken>| taken.now.clear(),
                 style,
                 (
-                    labels,
                     top_bar,
                     strip,
                     region_panel,
@@ -69,8 +67,13 @@ const LAID_OUT: egui::Vec2 = egui::vec2(1600.0, 900.0);
 
 /// On a smaller screen, or one scaled up (a browser on a high-density display
 /// gives far fewer logical pixels), the interface zooms out until it fits,
-/// never in. Only egui zooms: the window and the 3D view keep their scale.
-fn fit(mut contexts: EguiContexts, window: Single<&Window, With<bevy::window::PrimaryWindow>>) {
+/// never in. Only the interface zooms: the window and the 3D view keep their
+/// scale.
+fn fit(
+    mut contexts: EguiContexts,
+    window: Single<&Window, With<bevy::window::PrimaryWindow>>,
+    mut scale: ResMut<UiScale>,
+) {
     let Ok(ctx) = contexts.ctx_mut() else { return };
     let (w, h) = (window.width(), window.height());
     if w < 1.0 || h < 1.0 {
@@ -79,6 +82,8 @@ fn fit(mut contexts: EguiContexts, window: Single<&Window, With<bevy::window::Pr
     let zoom = (w / LAID_OUT.x).min(h / LAID_OUT.y).clamp(0.55, 1.0);
     if (ctx.zoom_factor() - zoom).abs() > 0.005 {
         ctx.set_zoom_factor(zoom);
+        // Bevy's own interface, the labels over the world, zooms with it.
+        scale.0 = zoom;
     }
 }
 
@@ -88,12 +93,11 @@ fn fit(mut contexts: EguiContexts, window: Single<&Window, With<bevy::window::Pr
 struct FontsReady;
 
 /// Where the panels sit on screen, so that nothing is drawn over anything
-/// else: this frame's so far, and last frame's, for the labels over the world,
-/// which are placed before the panels are.
+/// else. The labels over the world are placed before the panels, against
+/// last frame's.
 #[derive(Resource, Default)]
-struct Taken {
+pub(crate) struct Taken {
     now: Vec<(&'static str, egui::Rect)>,
-    last: Vec<(&'static str, egui::Rect)>,
 }
 
 impl Taken {
@@ -106,9 +110,10 @@ impl Taken {
         self.now.iter().find(|(n, _)| *n == name).map(|(_, r)| *r)
     }
 
-    /// Whether a rect is clear of every panel of last frame.
-    fn clear(&self, rect: egui::Rect) -> bool {
-        !self.last.iter().any(|(_, r)| r.intersects(rect))
+    /// Whether a rect is clear of every panel drawn so far: before the panels
+    /// of this frame, those of the last.
+    pub(crate) fn clear_now(&self, rect: egui::Rect) -> bool {
+        !self.now.iter().any(|(_, r)| r.intersects(rect))
     }
 }
 
@@ -203,164 +208,6 @@ fn pips(ui: &mut Ui, n: i32, max: i32, color: Color32) {
 fn end_month(session: &mut Session, screen: &mut Screen) {
     if !session.end_month() {
         screen.dilemma_aside = false;
-    }
-}
-
-/// An area of the screen over a point in the world, under which it hangs.
-fn world_label(id: egui::Id, pos: egui::Pos2) -> egui::Area {
-    egui::Area::new(id)
-        .order(egui::Order::Background)
-        .pivot(Align2::CENTER_BOTTOM)
-        .fixed_pos(pos)
-        .constrain(false)
-}
-
-/// High enough to clear the place's buildings.
-fn label_height(r: RegionId) -> f32 {
-    match r {
-        RegionId::Herodium => 4.3,
-        RegionId::Betar => 3.7,
-        _ => 2.9,
-    }
-}
-
-/// Names over the places, strengths over the columns.
-fn labels(
-    mut contexts: EguiContexts,
-    session: Res<Session>,
-    mut screen: ResMut<Screen>,
-    cam: Single<(&Camera, &GlobalTransform), With<View>>,
-    columns: Query<(&ColumnView, &GlobalTransform)>,
-    mut taken: ResMut<Taken>,
-) {
-    let Ok(ctx) = contexts.ctx_mut() else { return };
-    taken.last = std::mem::take(&mut taken.now);
-    let (camera, tf) = *cam;
-    // The camera speaks in logical pixels, egui in points, zoomed by `fit`.
-    let zoom = ctx.zoom_factor();
-    let spot = |p: Vec3| {
-        let q = camera.world_to_viewport(tf, p).ok()?;
-        Some(egui::pos2(q.x, q.y) / zoom)
-    };
-    // Each label goes where it hangs, or higher up, clear of the labels of its
-    // kind placed before it; one that would lie under a panel is left out.
-    // Columns may pass under the names of places.
-    let (mut places, mut legions): (Vec<egui::Rect>, Vec<egui::Rect>) = (vec![], vec![]);
-    let place = |placed: &mut Vec<egui::Rect>, id: egui::Id, mut pos: egui::Pos2| {
-        let Some(size) = ctx.memory(|m| m.area_rect(id)).map(|r| r.size()) else {
-            return Some(pos);
-        };
-        let at = |pos: egui::Pos2| {
-            egui::Rect::from_min_size(pos - egui::vec2(size.x / 2.0, size.y), size).expand(1.0)
-        };
-        // Wholly on screen, if the place itself is.
-        let screen = ctx.content_rect().shrink(4.0);
-        if !screen.contains(pos) {
-            return None;
-        }
-        let half = size.x / 2.0 + 1.0;
-        pos.x = pos.x.clamp(
-            screen.left() + half,
-            (screen.right() - half).max(screen.left() + half),
-        );
-        pos.y = pos.y.max(screen.top() + size.y + 1.0);
-        for _ in 0..8 {
-            match placed.iter().find(|r| r.intersects(at(pos))) {
-                Some(r) => pos.y = r.top() - 1.5,
-                None => break,
-            }
-        }
-        let rect = at(pos);
-        if placed.iter().any(|r| r.intersects(rect)) || !taken.clear(rect) {
-            return None;
-        }
-        placed.push(rect);
-        Some(pos)
-    };
-    let s = session.state();
-    let intents = session.forecast();
-    for r in RegionId::ALL {
-        let Some(pos) = spot(region_pos(r) + Vec3::Y * label_height(r) * BUILD) else {
-            continue;
-        };
-        let id = egui::Id::new(("region", r.idx()));
-        let Some(pos) = place(&mut places, id, pos) else {
-            continue;
-        };
-        let reg = s.region(r);
-        let (_, color) = holder_look(reg.holder());
-        let selected = screen.selected == Some(r);
-        // Over the columns' labels; never under a panel, as placed.
-        let area = world_label(id, pos)
-            .order(egui::Order::Middle)
-            .sense(egui::Sense::click())
-            .show(ctx, |ui| {
-                Frame::NONE
-                    .fill(PAPER.gamma_multiply(if selected { 1.0 } else { 0.88 }))
-                    .stroke(Stroke::new(if selected { 3.0 } else { 1.5 }, color))
-                    .corner_radius(5)
-                    .inner_margin(egui::vec2(9.0, 3.0))
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
-                        ui.vertical_centered(|ui| {
-                            ui.set_max_width(130.0);
-                            ui.label(bold(r.name(), 18.0).color(color));
-                            let mut bits = vec![];
-                            if reg.fighters > 0 {
-                                let (how, doing) = (seen(reg), reg.posture.doing());
-                                bits.push(format!("{} {how}, {doing}", reg.fighters));
-                            }
-                            if reg.garrison > 0 {
-                                bits.push(format!("garrison {}", reg.garrison));
-                            }
-                            if reg.wrath > 0 {
-                                bits.push(format!("wrath {}", reg.wrath));
-                            }
-                            if !bits.is_empty() {
-                                ui.label(RichText::new(bits.join(", ")).size(14.0));
-                            }
-                        });
-                    });
-            });
-        if area.response.clicked() {
-            screen.selected = Some(r);
-        }
-    }
-    for (view, at) in &columns {
-        let id = egui::Id::new(("column", view.id.0));
-        let pos = spot(at.translation() + Vec3::Y * 1.15).and_then(|p| place(&mut legions, id, p));
-        if let (Some(pos), Some(c)) = (pos, s.column(view.id)) {
-            world_label(id, pos).interactable(false).show(ctx, |ui| {
-                Frame::NONE
-                    .fill(ROMAN)
-                    .corner_radius(8)
-                    .inner_margin(egui::vec2(7.0, 1.0))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 5.0;
-                            let what = match c.kind {
-                                Kind::Train => format!("{} train", c.strength),
-                                Kind::Legion => c.strength.to_string(),
-                            };
-                            ui.label(bold(what, 16.0).color(Color32::WHITE));
-                            let plan = intents.iter().find(|i| i.column == c.id);
-                            if let Some(plan) = plan {
-                                let what = match plan.to {
-                                    Some(to) => format!("to {}", to.name()),
-                                    None if plan.why == Why::Rest => "rests".into(),
-                                    None if plan.why == Why::Haul => "waits".into(),
-                                    None => "searches".into(),
-                                };
-                                ui.add(
-                                    egui::Label::new(RichText::new(what).size(13.0).color(PAPER))
-                                        .extend(),
-                                )
-                                .on_hover_text(format!("Next: {}", plan.why.told()));
-                            }
-                        });
-                    });
-            });
-        }
     }
 }
 

@@ -7,6 +7,7 @@ mod dev;
 mod film;
 mod intent;
 mod keys;
+mod labels;
 mod lowpoly;
 mod report;
 mod scene;
@@ -66,6 +67,7 @@ fn main() {
             units::UnitsPlugin,
             intent::IntentPlugin,
             ui::UiPlugin,
+            labels::LabelsPlugin,
             dev::DevPlugin,
             keys::KeysPlugin,
             film::FilmPlugin,

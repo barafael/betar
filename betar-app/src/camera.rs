@@ -33,11 +33,18 @@ struct Pointer<'w, 's> {
     motion: Res<'w, AccumulatedMouseMotion>,
     scroll: Res<'w, AccumulatedMouseScroll>,
     egui: EguiContexts<'w, 's>,
+    hover: Res<'w, bevy::picking::hover::HoverMap>,
+    nodes: Query<'w, 's, (), With<Node>>,
 }
 
 impl Pointer<'_, '_> {
+    /// Over a panel of egui's, or a label of Bevy's own interface.
     fn over_ui(&mut self) -> bool {
-        self.egui.ctx_mut().is_ok_and(|c| c.is_pointer_over_egui())
+        let label = self
+            .hover
+            .values()
+            .any(|hits| hits.keys().any(|&e| self.nodes.contains(e)));
+        label || self.egui.ctx_mut().is_ok_and(|c| c.is_pointer_over_egui())
     }
 }
 
