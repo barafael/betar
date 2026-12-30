@@ -690,3 +690,92 @@ fn postures_rest_where_orders_were_given() {
     assert_eq!(tunnels(&s, RegionId::Shephelah), shephelah + 1);
     assert_eq!(tunnels(&s, RegionId::Herodium), herodium);
 }
+
+/// Plans the rebels' moves of the history film's first months: the dilemmas
+/// as history has them, the orders as the lookahead player would give them.
+/// Prints the beats, to be written into `history::script`. Slow:
+/// `cargo test --release -p betar-rules plan_history -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn plan_history() {
+    use crate::dilemma::{Dilemma, Pending};
+    use RegionId::*;
+    let last: u32 = std::env::var("MONTHS")
+        .ok()
+        .and_then(|m| m.parse().ok())
+        .unwrap_or(8);
+    let tries: u32 = std::env::var("TRIES")
+        .ok()
+        .and_then(|m| m.parse().ok())
+        .unwrap_or(12);
+    let history: &[(u32, Dilemma, Option<RegionId>)] = &[
+        (1, Dilemma::FlawedBlades, None),
+        (2, Dilemma::Hilltops, None),
+        (3, Dilemma::Gentiles, None),
+        (4, Dilemma::Star, Some(Betar)),
+        (5, Dilemma::Overstrike, Some(Shephelah)),
+        (6, Dilemma::EinGediGrain, Some(EinGedi)),
+        (7, Dilemma::FourSpecies, Some(EinGedi)),
+        (8, Dilemma::Tekoa, Some(Herodium)),
+    ];
+    let mut s = crate::history::start();
+    let mut dice = Dice::new(crate::history::SEED);
+    let mut thinking = Dice::new(7);
+    while s.outcome.is_none() && s.month <= last {
+        let month = s.month;
+        println!("        // Month {month}");
+        let strongest = RegionId::ALL
+            .into_iter()
+            .max_by_key(|&r| (s.region(r).fighters, std::cmp::Reverse(r)))
+            .unwrap();
+        let pose = history
+            .iter()
+            .find(|h| h.0 == month)
+            .map(|&(_, d, at)| (d, at.unwrap_or(strongest)));
+        apply_effect(
+            &mut s,
+            &Effect::Pose {
+                dilemma: pose.map(|(dilemma, at)| Pending { dilemma, at }),
+            },
+        )
+        .unwrap();
+        match pose {
+            Some((d, at)) => println!("        Pose(Some((Dilemma::{d:?}, {at:?}))),"),
+            None => println!("        Pose(None),"),
+        }
+        if let Some(p) = s.dilemma {
+            let k = if p.affordable(&s, &p.choices()[0]) {
+                0
+            } else {
+                1
+            };
+            apply_effect(&mut s, &Effect::Answer { choice: k }).unwrap();
+            println!("        Answer({k}),");
+        }
+        let mut changed = vec![];
+        loop {
+            let m = lookahead(&s, &mut thinking, tries, &changed);
+            match m {
+                Move::Order(r, o) => println!("        Order({r:?}, Order::{o:?}),"),
+                Move::Posture(r, p) => {
+                    changed.push(r);
+                    println!("        Posture({r:?}, Posture::{p:?}),");
+                }
+                Move::Answer(_) => unreachable!("answered above"),
+                Move::End => println!("        End,"),
+            }
+            apply_effect(&mut s, &m.effect(|| dice.rolls())).unwrap();
+            if m == Move::End {
+                break;
+            }
+        }
+        rome::finish_phase(&mut s);
+        for (m, line) in s.log.iter().filter(|(m, _)| *m == month) {
+            println!("        // [{m}] {line}");
+        }
+    }
+    println!(
+        "// month {} legitimacy {} {:?}",
+        s.month, s.legitimacy, s.outcome
+    );
+}

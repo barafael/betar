@@ -77,6 +77,11 @@ pub enum Effect {
     Answer {
         choice: u8,
     },
+    /// Put this dilemma to the rebels in place of the month's own, or none:
+    /// how the history film brings each in its time.
+    Pose {
+        dilemma: Option<crate::dilemma::Pending>,
+    },
     EndRebelPhase,
     MoveColumn {
         column: ColumnId,
@@ -249,6 +254,7 @@ pub fn apply_effect(s: &mut GameState, effect: &Effect) -> Result<(), RuleError>
         Effect::Rebel { .. }
         | Effect::Posture { .. }
         | Effect::Answer { .. }
+        | Effect::Pose { .. }
         | Effect::EndRebelPhase => Phase::Rebels,
         _ => Phase::Romans,
     };
@@ -277,6 +283,12 @@ pub fn apply_effect(s: &mut GameState, effect: &Effect) -> Result<(), RuleError>
             }
             s.dilemma = None;
             crate::dilemma::apply(s, p, c);
+        }
+        Effect::Pose { dilemma } => {
+            if let Some(p) = dilemma {
+                crate::dilemma::mark_seen(s, p.dilemma);
+            }
+            s.dilemma = dilemma;
         }
         Effect::EndRebelPhase => {
             if s.dilemma.is_some() {

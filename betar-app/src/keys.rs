@@ -70,7 +70,12 @@ pub fn hotkeys(
     mut prompt: ResMut<Prompt>,
     mut new_game: MessageWriter<NewGame>,
     mut view: Single<&mut View>,
+    film: Option<Res<crate::film::Film>>,
 ) {
+    // The film plays itself, and has keys of its own.
+    if film.is_some() {
+        return;
+    }
     let digit = DIGITS.iter().position(|&k| keys.just_pressed(k));
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let confirm = keys.any_just_pressed([KeyCode::Space, KeyCode::Enter, KeyCode::NumpadEnter]);

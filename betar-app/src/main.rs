@@ -4,6 +4,7 @@ mod air;
 mod buildings;
 mod camera;
 mod dev;
+mod film;
 mod intent;
 mod keys;
 mod lowpoly;
@@ -61,6 +62,7 @@ fn main() {
             ui::UiPlugin,
             dev::DevPlugin,
             keys::KeysPlugin,
+            film::FilmPlugin,
             report::ReportPlugin,
         ))
         .run();

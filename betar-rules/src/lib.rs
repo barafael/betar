@@ -6,6 +6,7 @@
 mod dice;
 pub mod dilemma;
 mod effect;
+pub mod history;
 mod map;
 pub mod rome;
 mod state;

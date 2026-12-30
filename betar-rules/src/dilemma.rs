@@ -430,6 +430,10 @@ pub(crate) fn apply(s: &mut GameState, p: Pending, choice: &Choice) {
     s.say(choice.told.clone());
 }
 
+pub(crate) fn mark_seen(s: &mut GameState, d: Dilemma) {
+    s.dilemmas_seen |= d.bit();
+}
+
 /// The dilemma this month brings, if any: one not yet seen whose place makes
 /// sense now, picked by the omens. Once all have come, they can come again.
 pub(crate) fn draw(s: &mut GameState) {

@@ -5,10 +5,13 @@ You lead the rebels; the Romans march on whatever they can see.
 
     cargo run -p betar-app
     cargo run -p betar-app -- --scenario beth-horon
+    cargo run -p betar-app -- --history
 
 On Linux it opens through X11 (XWayland), where presenting frames does not stall as it can under Wayland; `BETAR_WAYLAND=1` keeps the native Wayland window.
 
 The second is a three-month puzzle: destroy a supply train in the pass of Beth Horon. It can also be chosen from the opening dialog.
+
+The third is a film: the war as it went, from Hadrian's departure to the siege of Betar, played month by month by the game's own rules (`betar_rules::history`). Each month brings the hard choice the sources record (the flawed blades, Akiva's star, the letters to Ein Gedi and Tekoa, the families in the caves), with what Cassius Dio, the Talmud, Eusebius and the Nahal Hever letters say of it. Space pauses, the right arrow goes on, Esc leaves for a war of one's own; H in the opening dialog starts it too. `cargo test -p betar-rules history` checks that every beat still plays and the war still ends with Betar besieged; when the rules change, `plan_history` (ignored, release) has the lookahead player plan the first months again.
 
 | | |
 |---|---|

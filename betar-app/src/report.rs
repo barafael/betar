@@ -101,7 +101,7 @@ fn dialog(session: &Session, screen: &Screen) -> String {
         return match s.goal {
             Goal::War => format!(
                 "Dialog: Judea, 132 CE. Reach {TARGET} legitimacy within {MONTHS} months. \
-                 Enter: begin the war. B: the Beth Horon puzzle instead. (F1 brings this back.)"
+                 Enter: begin the war. B: the Beth Horon puzzle instead. H: watch the war as it went, a film. (F1 brings this back.)"
             ),
             Goal::Train { .. } => "Dialog: The Ascent of Beth Horon. Destroy the supply train \
                  before it reaches Jerusalem. Enter: begin."

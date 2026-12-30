@@ -64,6 +64,11 @@ impl Session {
         Self::with(scenario::beth_horon())
     }
 
+    /// The war as it went: the film's omens and dice.
+    pub fn history() -> Self {
+        Self::with(betar_rules::history::start())
+    }
+
     fn with(state: GameState) -> Self {
         Self {
             dice: Dice::new(state.seed),
