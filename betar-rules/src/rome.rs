@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 pub enum Why {
     /// Marching on trouble it has seen there.
     Chase(RegionId),
+    /// Marching on a place where it bled, to take revenge.
+    Avenge(RegionId),
     /// Searching the place it stands in.
     Search,
     /// Fresh from the road, but the rebels are in plain sight.
@@ -30,6 +32,7 @@ impl Why {
     pub fn told(self) -> String {
         match self {
             Why::Chase(r) => format!("toward the trouble at {}", r.name()),
+            Why::Avenge(r) => format!("to avenge its dead at {}", r.name()),
             Why::Search => "to search the place".into(),
             Why::Charge => "straight at the rebels in plain sight".into(),
             Why::Rest => "to rest behind the walls".into(),
@@ -141,6 +144,13 @@ fn convoy(
     (c, Effect::MoveColumn { column, to, why }, why)
 }
 
+/// The next place on the way from `from` to `to`, by a road where no trap
+/// has sprung if there is one as short.
+fn step(s: &GameState, from: RegionId, to: RegionId) -> Option<RegionId> {
+    from.neighbors()
+        .min_by_key(|&n| (n.distance(to), s.wary(from, n)))
+}
+
 /// What the next column to act will do, and why.
 pub fn decide(s: &GameState) -> Option<(Column, Effect, Why)> {
     let ready = |c: &&Column| !c.done && (!c.moved || s.region(c.at).in_plain_sight());
@@ -164,8 +174,12 @@ pub fn decide(s: &GameState) -> Option<(Column, Effect, Why)> {
     let (to, why) = match target {
         Some(t) if t == c.at => return Some((c, sweep, Why::Search)),
         Some(t) => (
-            c.at.neighbors().min_by_key(|n| n.distance(t)),
-            Why::Chase(t),
+            step(s, c.at, t),
+            if s.region(t).wrath > 0 {
+                Why::Avenge(t)
+            } else {
+                Why::Chase(t)
+            },
         ),
         None => {
             let options: Vec<_> = c.at.neighbors().collect();

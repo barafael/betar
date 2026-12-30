@@ -91,17 +91,32 @@ fn report(session: Res<Session>, screen: Res<Screen>, prompt: Res<Prompt>, mut t
 fn dialog(session: &Session, screen: &Screen) -> String {
     let s = session.state();
     if let Some(o) = s.outcome {
-        return format!(
+        let mut out = format!(
             "Dialog: the game is over: {o:?}. Legitimacy {}, Roman bands lost {}, rebel bands \
-             lost {}. Enter: rise again.",
+             lost {}.",
             s.legitimacy, s.roman_losses, s.rebel_losses
         );
+        if let Some(r) = betar_rules::reckoning::reckon(s) {
+            let _ = write!(out, "\n  {}: {} {}", r.title, r.text, r.summary());
+            for m in &r.measures {
+                let _ = write!(
+                    out,
+                    "\n  {}: {} ({}). History: {}.",
+                    m.name,
+                    m.yours,
+                    m.verdict.told(),
+                    m.history
+                );
+            }
+        }
+        out.push_str("\n  Enter: rise again.");
+        return out;
     }
     if screen.show_help {
         return match s.goal {
             Goal::War => format!(
                 "Dialog: Judea, 132 CE. Reach {TARGET} legitimacy within {MONTHS} months. \
-                 Enter: begin the war. B: the Beth Horon puzzle instead. H: watch the war as it went, a film. (F1 brings this back.)"
+                 Do better than history. Enter: begin the war. B: the Beth Horon puzzle instead. H: watch the war as it went, a film. (F1 brings this back.)"
             ),
             Goal::Train { .. } => "Dialog: The Ascent of Beth Horon. Destroy the supply train \
                  before it reaches Jerusalem. Enter: begin."
@@ -143,13 +158,14 @@ fn briefing(session: &Session, screen: &Screen) -> String {
     for (i, r) in RegionId::ALL.into_iter().enumerate() {
         let g = s.region(r);
         let mut what = vec![format!(
-            "{} fighters, exposure {}{}, tunnels {}, support {}, garrison {}",
+            "{} fighters, exposure {}{}, tunnels {}, support {}, garrison {}, wrath {}",
             g.fighters,
             g.exposure,
             if g.hidden() { " (hidden)" } else { "" },
             g.tunnels,
             g.support,
-            g.garrison
+            g.garrison,
+            g.wrath
         )];
         if g.fighters > 0 {
             what.push(format!("working: {}", g.posture.name()));

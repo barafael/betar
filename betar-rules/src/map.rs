@@ -30,6 +30,13 @@ pub const ROADS: [(RegionId, RegionId); 9] = [
 /// Hill tracks: rebels can march along them, columns cannot follow.
 pub const TRACKS: [(RegionId, RegionId); 1] = [(Betar, BethHoron)];
 
+/// Which of the `ROADS` joins `a` and `b`, if one does.
+pub fn road(a: RegionId, b: RegionId) -> Option<usize> {
+    ROADS
+        .iter()
+        .position(|&(x, y)| (x, y) == (a, b) || (y, x) == (a, b))
+}
+
 /// The other ends of the links that touch `r`.
 fn ends(links: &[(RegionId, RegionId)], r: RegionId) -> impl Iterator<Item = RegionId> + '_ {
     links.iter().filter_map(move |&(a, b)| {

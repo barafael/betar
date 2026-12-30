@@ -5,9 +5,9 @@ use crate::session::{self, NewGame, Screen, Session};
 use crate::terrain::{BUILD, region_pos};
 use crate::units::ColumnView;
 use betar_rules::{
-    GameState, Goal, Holder, Kind, MAX_EXPOSURE, MAX_NOISE, MAX_SUPPORT, MAX_TUNNELS, MINT_COST,
-    MONTHS, ORDERS, Order, Outcome, Posture, Region, RegionId, SEVERUS, STARVING, TARGET, Why,
-    dilemma, news, posture_preview, preview, rome,
+    GameState, Goal, Holder, Kind, MAX_EXPOSURE, MAX_NOISE, MAX_SUPPORT, MAX_TUNNELS, MAX_WRATH,
+    MINT_COST, MONTHS, ORDERS, Order, Outcome, Posture, Region, RegionId, SEVERUS, STARVING,
+    TARGET, Why, dilemma, news, posture_preview, preview, rome,
 };
 use bevy::prelude::*;
 use bevy_egui::{
@@ -292,6 +292,9 @@ fn labels(
                             if reg.garrison > 0 {
                                 bits.push(format!("garrison {}", reg.garrison));
                             }
+                            if reg.wrath > 0 {
+                                bits.push(format!("wrath {}", reg.wrath));
+                            }
                             if !bits.is_empty() {
                                 ui.label(RichText::new(bits.join(", ")).size(14.0));
                             }
@@ -409,7 +412,10 @@ fn top_bar(
                     ui.label("Orders");
                     pips(ui, s.orders, ORDERS, JUDEAN);
                     ui.separator();
-                    if let Some(p) = s.dilemma.filter(|_| screen.dilemma_aside) {
+                    if let Some(p) = s
+                        .dilemma
+                        .filter(|_| screen.dilemma_aside && s.outcome.is_none())
+                    {
                         let b = egui::Button::new(
                             RichText::new(format!("Decide: {}", p.title())).color(PAPER),
                         )
@@ -441,7 +447,7 @@ fn top_bar(
                             .extend(),
                     )
                 });
-            } else if film.is_none() {
+            } else if film.is_none() && session.state().outcome.is_none() {
                 let b = egui::Button::new(bold("End the month", 22.0).color(PAPER)).fill(JUDEAN);
                 end = ui
                     .add_sized([190.0, 48.0], b)
@@ -552,6 +558,11 @@ fn stats(ui: &mut Ui, s: &GameState, r: RegionId) {
             pip_row(ui, "Noise", reg.noise, MAX_NOISE, ROMAN).on_hover_text(
                 "What the Romans hear of here, even from hiding. \
                  Draws columns; fades by 1 a month.",
+            );
+            pip_row(ui, "Wrath", reg.wrath, MAX_WRATH, ROMAN).on_hover_text(
+                "Where Rome bled. It comes back to avenge its dead, whether \
+                 or not it sees you; finding no one, it burns the villages. \
+                 Fades by 1 a month.",
             );
             if reg.down > 0 {
                 ui.label("Air").on_hover_text(
@@ -690,12 +701,20 @@ fn traps(
             }
             let text = match rome::foretold_on(s, intents, r, road) {
                 Some(c) => {
-                    let (kill, lose) = s.trap_odds(r, c.strength).sure();
+                    let (kill, lose) = s.trap_odds(r, road, c.strength).sure();
+                    let wary = if s.wary(r, road) {
+                        ", in battle order"
+                    } else {
+                        ""
+                    };
                     RichText::new(format!(
-                        "a column of {} comes: kill {kill}, lose {lose}",
+                        "a column of {} comes{wary}: kill {kill}, lose {lose}",
                         c.strength
                     ))
                     .color(ROMAN)
+                }
+                None if s.wary(r, road) => {
+                    RichText::new("no column foretold; Rome is wary of this road").color(FADED)
                 }
                 None => RichText::new("no column foretold").color(FADED),
             };
@@ -879,6 +898,46 @@ fn chronicle(mut contexts: EguiContexts, session: Res<Session>, mut taken: ResMu
     taken.put("chronicle", shown.response.rect);
 }
 
+/// The war measured against history: each measure, what came of it, and
+/// what came of it in history beneath.
+fn measures(ui: &mut Ui, r: &betar_rules::reckoning::Reckoning) {
+    use betar_rules::reckoning::Verdict;
+    egui::Grid::new("reckoning")
+        .num_columns(2)
+        .spacing([16.0, 6.0])
+        .min_col_width(140.0)
+        .show(ui, |ui| {
+            for m in &r.measures {
+                let color = match m.verdict {
+                    Verdict::Better => JUDEAN,
+                    Verdict::AsHistory => INK,
+                    Verdict::Worse => ROMAN,
+                };
+                // Each side top-aligned, so the lines pair up however the
+                // history wraps.
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.label(bold(m.name, 16.0));
+                    ui.label(RichText::new(m.verdict.told()).size(13.0).color(color));
+                });
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.set_max_width(400.0);
+                    ui.label(RichText::new(&m.yours).size(16.0).color(color));
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("History: {}", m.history))
+                                .size(13.0)
+                                .color(FADED),
+                        )
+                        .wrap(),
+                    );
+                });
+                ui.end_row();
+            }
+        });
+}
+
 fn dialogs(
     mut commands: Commands,
     film: Option<Res<crate::film::Film>>,
@@ -905,37 +964,27 @@ fn dialogs(
         taken.put("dialog", shown.response.rect);
     };
     if let Some(outcome) = session.state().outcome.filter(|_| !filming) {
-        let (title, text) = match outcome {
-            Outcome::Established => (
-                "Year One of the Redemption of Israel",
-                "Your coins pass from hand to hand and your courts sit in the open. Severus holds \
-                 the coast and writes to Hadrian for more legions. The worst may still be to \
-                 come, but for now there is a Jewish state in Judea.",
-            ),
-            Outcome::Unfinished => (
-                "Betar is besieged",
-                "Severus never offered battle. Valley by valley he starved the country out, and \
-                 now his legions dig in around Betar.",
-            ),
-            Outcome::Seized { clean: true } => (
+        let reckoning = betar_rules::reckoning::reckon(session.state());
+        let (title, text) = match (&reckoning, outcome) {
+            (Some(r), _) => (r.title, r.text),
+            (None, Outcome::Seized { clean: true }) => (
                 "The trap closes",
                 "The train burns in the pass. By the time the legion climbs back up, there is \
                  nothing left but wheel ruts and ashes, and Betar was never seen. Clean.",
             ),
-            Outcome::Seized { clean: false } => (
+            (None, Outcome::Seized { clean: false }) => (
                 "The train burns, at a price",
                 "Jerusalem will go hungry this winter. But the cost was high: too many bands lost, \
                  or Betar seen. A cleaner way exists.",
             ),
-            Outcome::Escaped => (
+            (None, Outcome::Escaped) => (
                 "The train gets through",
                 "The wagons roll into Jerusalem under the eyes of the legion. Was the legion ever \
                  drawn away from the pass?",
             ),
-            Outcome::Crushed => (
+            (None, _) => (
                 "The revolt is broken",
-                "The last bands are scattered into the desert caves, with their letters and the \
-                 keys to houses they will not see again.",
+                "The last bands are scattered into the desert caves.",
             ),
         };
         let mut again = false;
@@ -943,12 +992,14 @@ fn dialogs(
             let s = session.state();
             ui.label(bold(title, 30.0));
             ui.label(text);
-            let score = match s.goal {
-                Goal::War => format!("Legitimacy {} of {TARGET}. ", s.legitimacy),
-                Goal::Train { .. } => String::new(),
-            };
+            if let Some(r) = &reckoning {
+                ui.separator();
+                ui.label(bold(r.summary(), 17.0));
+                measures(ui, r);
+                ui.separator();
+            }
             ui.label(format!(
-                "{score}Roman bands lost: {}. Rebel bands lost: {}.",
+                "Roman bands lost: {}. Rebel bands lost: {}.",
                 s.roman_losses, s.rebel_losses
             ));
             again = ui.button(bold("Rise again   (Enter)", 20.0)).clicked();
@@ -997,10 +1048,14 @@ fn dialogs(
             ));
             ui.label(
                 bold(
-                    format!("Reach {TARGET} legitimacy within {MONTHS} months."),
+                    format!("Do better than history. {TARGET} legitimacy within {MONTHS} months would found a state."),
                     19.0,
                 )
                 .color(JUDEAN),
+            );
+            ui.label(
+                "History crushed the revolt. At the end you are measured against it: Betar, \
+                 Jerusalem, Rome's dead, the villages, Rabbi Akiva, legitimacy.",
             );
             ui.label(
                 "Raise your banner where the garrison is gone, then mint coins and hold on: every \
@@ -1013,12 +1068,15 @@ fn dialogs(
                  they can see. The red arrows show where they will march. From hiding (exposure 0 \
                  or 1), an ambush is sure, hits half again as hard and costs you less. Better \
                  still, lie in wait on a road a column is foretold to walk. Go to ground in time, \
-                 or be ground down.",
+                 or be ground down. Rome remembers where it bled: its wrath brings columns \
+                 back even when they cannot see you, and finding no one, they burn the \
+                 villages. Once caught on a road, Rome walks it in battle order.",
             );
             ui.label(
                 "The bands in each place keep to their work month after month: lying low, \
                  digging, foraging or recruiting. Fighters eat grain. Recruits need weapons, \
-                 and weapons come from dead Romans. Each month also brings one hard choice.",
+                 and weapons come from dead Romans. Each month also brings one hard choice, \
+                 and some answers come back to you.",
             );
             ui.label(
                 RichText::new(format!(

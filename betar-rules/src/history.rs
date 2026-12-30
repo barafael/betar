@@ -82,18 +82,18 @@ pub fn script() -> Vec<Beat> {
         ),
         Pose(Some((Dilemma::FlawedBlades, Betar))),
         Answer(1),
+        Posture(Herodium, Posture::Forage),
         Order(
-            EinGedi,
+            Herodium,
             Order::March {
-                to: Herodium,
+                to: Shephelah,
                 count: 1,
             },
         ),
-        Posture(Betar, Posture::Forage),
-        Posture(Herodium, Posture::Recruit),
         Posture(EinGedi, Posture::Recruit),
-        Order(Betar, Order::Storm),
-        Posture(Shephelah, Posture::Forage),
+        Order(EinGedi, Order::Storm),
+        Posture(Shephelah, Posture::Recruit),
+        Posture(Betar, Posture::Recruit),
         End,
         // Month 2
         Say(
@@ -105,17 +105,17 @@ pub fn script() -> Vec<Beat> {
         ),
         Pose(Some((Dilemma::Hilltops, Betar))),
         Answer(0),
-        Posture(Betar, Posture::Dig),
-        Posture(Shephelah, Posture::Recruit),
+        Posture(EinGedi, Posture::LieLow),
+        Posture(Herodium, Posture::LieLow),
+        Order(Betar, Order::Storm),
         Order(
-            Herodium,
+            EinGedi,
             Order::March {
-                to: Shephelah,
-                count: 6,
+                to: Herodium,
+                count: 1,
             },
         ),
-        Posture(EinGedi, Posture::Dig),
-        Order(Shephelah, Order::Ambush),
+        Posture(Betar, Posture::Forage),
         End,
         // Month 3
         Say(
@@ -127,18 +127,12 @@ pub fn script() -> Vec<Beat> {
         ),
         Pose(Some((Dilemma::Gentiles, Shephelah))),
         Answer(0),
-        Posture(EinGedi, Posture::LieLow),
-        Order(
-            Betar,
-            Order::March {
-                to: Herodium,
-                count: 2,
-            },
-        ),
-        Order(Shephelah, Order::Trap { road: Caesarea }),
-        Posture(Betar, Posture::Recruit),
-        Posture(Herodium, Posture::Forage),
+        Posture(Betar, Posture::LieLow),
+        Order(Betar, Order::Proclaim),
+        Posture(EinGedi, Posture::Dig),
         Posture(Shephelah, Posture::LieLow),
+        Posture(Herodium, Posture::Forage),
+        Order(Herodium, Order::Ambush),
         End,
         // Month 4
         Say(
@@ -151,19 +145,6 @@ pub fn script() -> Vec<Beat> {
         ),
         Pose(Some((Dilemma::Star, Betar))),
         Answer(0),
-        Order(
-            Betar,
-            Order::March {
-                to: Jerusalem,
-                count: 1,
-            },
-        ),
-        Posture(Betar, Posture::Dig),
-        Order(Shephelah, Order::Proclaim),
-        Posture(Jerusalem, Posture::Forage),
-        Posture(Herodium, Posture::Recruit),
-        Posture(Shephelah, Posture::Recruit),
-        Posture(EinGedi, Posture::Recruit),
         End,
         // Month 5
         Say(
@@ -176,11 +157,11 @@ pub fn script() -> Vec<Beat> {
         Pose(Some((Dilemma::Overstrike, Shephelah))),
         Answer(0),
         Posture(Herodium, Posture::Dig),
-        Order(Betar, Order::Proclaim),
-        Posture(Jerusalem, Posture::Recruit),
-        Posture(EinGedi, Posture::LieLow),
-        Order(Shephelah, Order::Trap { road: Caesarea }),
-        Posture(Shephelah, Posture::LieLow),
+        Posture(EinGedi, Posture::Recruit),
+        Order(EinGedi, Order::Storm),
+        Posture(Shephelah, Posture::Recruit),
+        Posture(Betar, Posture::Forage),
+        Order(Shephelah, Order::Ambush),
         End,
         // Month 6
         Say(
@@ -192,24 +173,18 @@ pub fn script() -> Vec<Beat> {
         ),
         Pose(Some((Dilemma::EinGediGrain, EinGedi))),
         Answer(0),
+        Posture(Shephelah, Posture::Forage),
         Order(
-            Jerusalem,
+            Betar,
             Order::March {
-                to: Betar,
+                to: BethHoron,
                 count: 1,
             },
         ),
-        Posture(EinGedi, Posture::Forage),
         Posture(Betar, Posture::Recruit),
-        Order(
-            Herodium,
-            Order::March {
-                to: Shephelah,
-                count: 3,
-            },
-        ),
-        Posture(Jerusalem, Posture::Dig),
-        Posture(Shephelah, Posture::Recruit),
+        Posture(EinGedi, Posture::LieLow),
+        Posture(BethHoron, Posture::Dig),
+        Order(Shephelah, Order::Trap { road: Herodium }),
         End,
         // Month 7
         Say(
@@ -220,12 +195,18 @@ pub fn script() -> Vec<Beat> {
         ),
         Pose(Some((Dilemma::FourSpecies, EinGedi))),
         Answer(0),
-        Order(EinGedi, Order::Storm),
-        Posture(Shephelah, Posture::Forage),
-        Posture(Jerusalem, Posture::Recruit),
-        Order(Shephelah, Order::Trap { road: Caesarea }),
-        Posture(Betar, Posture::LieLow),
+        Order(
+            Betar,
+            Order::March {
+                to: Herodium,
+                count: 2,
+            },
+        ),
+        Posture(Shephelah, Posture::Dig),
         Posture(EinGedi, Posture::Dig),
+        Posture(Herodium, Posture::Forage),
+        Posture(BethHoron, Posture::LieLow),
+        Order(Shephelah, Order::Ambush),
         End,
         // Month 8
         Say(
@@ -238,23 +219,16 @@ pub fn script() -> Vec<Beat> {
         Pose(Some((Dilemma::Tekoa, Herodium))),
         Answer(0),
         Order(
-            Herodium,
+            EinGedi,
             Order::March {
-                to: Shephelah,
+                to: Herodium,
                 count: 1,
             },
         ),
-        Order(
-            Shephelah,
-            Order::March {
-                to: Herodium,
-                count: 15,
-            },
-        ),
-        Posture(EinGedi, Posture::LieLow),
-        Posture(Herodium, Posture::Forage),
-        Posture(Jerusalem, Posture::LieLow),
-        Posture(Betar, Posture::Recruit),
+        Order(Shephelah, Order::Hide),
+        Posture(Shephelah, Posture::LieLow),
+        Posture(Herodium, Posture::Recruit),
+        Posture(BethHoron, Posture::Recruit),
         End,
         // Month 9
         Say(
@@ -264,11 +238,23 @@ pub fn script() -> Vec<Beat> {
              depriving them of food and shutting them up, he was able, slowly but with \
              little danger, to crush, exhaust and exterminate them. The bands go to ground.",
         ),
-        Pose(None),
-        Order(Betar, Order::Hide),
+        Pose(Some((Dilemma::EinGediCommanders, EinGedi))),
+        Answer(0),
+        Order(
+            Shephelah,
+            Order::March {
+                to: Betar,
+                count: 9,
+            },
+        ),
+        Order(
+            Herodium,
+            Order::March {
+                to: Betar,
+                count: 4,
+            },
+        ),
         Posture(Betar, Posture::LieLow),
-        Order(Herodium, Order::Trap { road: Jerusalem }),
-        Posture(EinGedi, Posture::LieLow),
         End,
         // Month 10
         Say(
@@ -278,6 +264,14 @@ pub fn script() -> Vec<Beat> {
              the ground. The rebels give up the places they cannot hold.",
         ),
         Pose(None),
+        Order(Betar, Order::Hide),
+        Order(
+            BethHoron,
+            Order::March {
+                to: Betar,
+                count: 3,
+            },
+        ),
         End,
         // Month 11
         Say(
@@ -288,13 +282,6 @@ pub fn script() -> Vec<Beat> {
         ),
         Pose(Some((Dilemma::Refugees, Betar))),
         Answer(0),
-        Order(
-            Herodium,
-            Order::March {
-                to: Betar,
-                count: 5,
-            },
-        ),
         End,
         // Month 12
         Say(
@@ -312,7 +299,8 @@ pub fn script() -> Vec<Beat> {
              opening emperors used: 'If you and your children are in health, it is well; I \
              and the legions are in health.'",
         ),
-        Pose(None),
+        Pose(Some((Dilemma::Akiva, Betar))),
+        Answer(1),
         End,
         // Month 14
         Say(
@@ -321,7 +309,8 @@ pub fn script() -> Vec<Beat> {
              Betar, a walled town on a hill southwest of Jerusalem, above the valley of \
              Sorek.",
         ),
-        Pose(None),
+        Pose(Some((Dilemma::CaveFamilies, Betar))),
+        Answer(1),
         End,
         // Month 15
         Say(
@@ -471,6 +460,15 @@ mod tests {
         assert!(
             s.region(Betar).fighters > 0,
             "the last bands hold out in Betar"
+        );
+        let r = crate::reckoning::reckon(&s).expect("the war is over");
+        println!("{}: {}", r.title, r.summary());
+        for m in &r.measures {
+            println!("  {}: {} ({})", m.name, m.yours, m.verdict.told());
+        }
+        assert_eq!(
+            r.title, "Betar is besieged",
+            "the film goes as history went"
         );
     }
 }

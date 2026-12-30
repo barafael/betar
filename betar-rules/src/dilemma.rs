@@ -23,10 +23,20 @@ pub enum Dilemma {
     Informers,
     Gentiles,
     Prisoners,
+    // What earlier answers bring back.
+    TekoaInforms,
+    TekoaReturns,
+    StarFalters,
+    CaveFamilies,
+    RefugeesCaught,
+    StrangersPay,
+    EinGediCommanders,
+    // History's own, in its time.
+    Akiva,
 }
 
 impl Dilemma {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 23] = [
         Self::Tekoa,
         Self::EinGediGrain,
         Self::FourSpecies,
@@ -42,12 +52,66 @@ impl Dilemma {
         Self::Informers,
         Self::Gentiles,
         Self::Prisoners,
+        Self::TekoaInforms,
+        Self::TekoaReturns,
+        Self::StarFalters,
+        Self::CaveFamilies,
+        Self::RefugeesCaught,
+        Self::StrangersPay,
+        Self::EinGediCommanders,
+        Self::Akiva,
     ];
 
-    fn bit(self) -> u32 {
+    pub(crate) fn bit(self) -> u32 {
         1 << self as u32
     }
+
+    /// What it comes back for, if it is the consequence of an earlier answer.
+    pub fn cause(self) -> Option<Mark> {
+        Some(match self {
+            Self::TekoaInforms => Mark::BurnedTekoa,
+            Self::TekoaReturns => Mark::SparedTekoa,
+            Self::StarFalters => Mark::Messiah,
+            Self::CaveFamilies => Mark::TookRefugees,
+            Self::RefugeesCaught => Mark::TurnedRefugees,
+            Self::StrangersPay => Mark::HiredStrangers,
+            Self::EinGediCommanders => Mark::ThreatenedEinGedi,
+            _ => return None,
+        })
+    }
+
+    /// Whether it comes only when its time or its cause has come, never by
+    /// the luck of the month.
+    fn fated(self) -> bool {
+        self.cause().is_some() || self == Self::Akiva
+    }
 }
+
+/// Something an answer set going, which comes back later.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum Mark {
+    BurnedTekoa,
+    SparedTekoa,
+    /// The Nasi let himself be called the star from Jacob.
+    Messiah,
+    TookRefugees,
+    TurnedRefugees,
+    HiredStrangers,
+    ThreatenedEinGedi,
+    /// Rabbi Akiva was freed from the Romans at Caesarea.
+    FreedAkiva,
+}
+
+/// A mark, where and when it was made.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub struct Marked {
+    pub mark: Mark,
+    pub at: RegionId,
+    pub month: u32,
+}
+
+/// Months before what an answer set going comes back.
+pub const LATER: u32 = 2;
 
 /// A dilemma put to the rebels, about a place.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -70,6 +134,10 @@ pub enum Delta {
     Tunnels(i32),
     /// Fresh air in the tunnels: the months down start over.
     Air,
+    /// Rome means to avenge this much more at the place.
+    Wrath(i32),
+    /// Sets something going that comes back later.
+    Mark(Mark),
 }
 
 /// One way to answer.
@@ -107,6 +175,14 @@ impl Pending {
             Dilemma::Informers => "Severus pays informers",
             Dilemma::Gentiles => "Strangers who would fight",
             Dilemma::Prisoners => "Roman prisoners",
+            Dilemma::TekoaInforms => "The burned of Tekoa",
+            Dilemma::TekoaReturns => "Tekoa comes back",
+            Dilemma::StarFalters => "Where is the Redemption?",
+            Dilemma::CaveFamilies => "The families in the caves",
+            Dilemma::RefugeesCaught => "The families you sent on",
+            Dilemma::StrangersPay => "The strangers want their share",
+            Dilemma::EinGediCommanders => "Yehonatan and Masabala",
+            Dilemma::Akiva => "Rabbi Akiva is taken",
         }
     }
 
@@ -170,6 +246,41 @@ impl Pending {
                 "The bands at {at} hold Roman prisoners taken in the fighting. Their friends \
                  would pay for them."
             ),
+            Dilemma::TekoaInforms => format!(
+                "Men of Tekoa whose houses were burned have been seen at the Roman camp, \
+                 talking. They know the paths around {at}."
+            ),
+            Dilemma::TekoaReturns => format!(
+                "The roofs are mended. The men of Tekoa come back to the bands at {at}, and \
+                 bring their brothers."
+            ),
+            Dilemma::StarFalters => "Rome has heard of a messiah, and Severus asks after \
+                 Betar. In the villages, men ask why the Redemption tarries. In later years \
+                 the rabbis would call the Nasi Bar Koziba, the son of the lie."
+                .into(),
+            Dilemma::CaveFamilies => format!(
+                "The families you took in hide in the caves above the gorges near {at}, with \
+                 their deeds, their letters and their keys, as the finds in the Cave of Letters \
+                 show. Their sons ask to fight."
+            ),
+            Dilemma::RefugeesCaught => format!(
+                "A Roman patrol caught the families you sent on. Under the lash, they told of \
+                 the hiding places at {at}."
+            ),
+            Dilemma::StrangersPay => format!(
+                "The strangers who fight at {at} want their share of spoils not yet taken, and \
+                 say so loudly."
+            ),
+            Dilemma::EinGediCommanders => "Yehonatan and Masabala, the commanders at Ein \
+                 Gedi, answer the Nasi's threats: they have sent what they can. A letter of the \
+                 Nasi to them survives: 'you sit, eat and drink... and care nothing for your \
+                 brothers'. Their men grumble."
+                .into(),
+            Dilemma::Akiva => format!(
+                "Rabbi Akiva has been taken for teaching Torah in public, against Hadrian's \
+                 ban, and is held at Caesarea. The sources differ on when. The bands at {at} \
+                 could try to free him."
+            ),
         }
     }
 
@@ -185,19 +296,24 @@ impl Pending {
             Dilemma::Tekoa => vec![
                 c(
                     "Burn their houses",
-                    &[Fighters(2), Support(-2), Noise(1)],
+                    &[
+                        Fighters(2),
+                        Support(-2),
+                        Noise(1),
+                        Mark(self::Mark::BurnedTekoa),
+                    ],
                     format!("Houses burn near {at}. The men of Tekoa return to the ranks."),
                 ),
                 c(
                     "Let them mend their roofs",
-                    &[Support(1), Legitimacy(-1)],
+                    &[Support(1), Legitimacy(-1), Mark(self::Mark::SparedTekoa)],
                     "The Tekoans stay home. Some say the Nasi has gone soft.".into(),
                 ),
             ],
             Dilemma::EinGediGrain => vec![
                 c(
                     "Threaten them",
-                    &[Grain(4), Support(-2)],
+                    &[Grain(4), Support(-2), Mark(self::Mark::ThreatenedEinGedi)],
                     "Ein Gedi sends grain, and resentment with it.".into(),
                 ),
                 c(
@@ -226,7 +342,7 @@ impl Pending {
             Dilemma::Star => vec![
                 c(
                     "Be the Son of the Star",
-                    &[Legitimacy(4), Noise(3)],
+                    &[Legitimacy(4), Noise(3), Wrath(3), Mark(self::Mark::Messiah)],
                     "Bar Kokhba, they call him now. Rome hears of a messiah.".into(),
                 ),
                 c(
@@ -250,12 +366,12 @@ impl Pending {
             Dilemma::Refugees => vec![
                 c(
                     "Take them in",
-                    &[Support(2), Grain(-3)],
+                    &[Support(2), Grain(-3), Mark(self::Mark::TookRefugees)],
                     format!("The families of the burned villages hide at {at}."),
                 ),
                 c(
                     "Send them on",
-                    &[Legitimacy(-1)],
+                    &[Legitimacy(-1), Mark(self::Mark::TurnedRefugees)],
                     "The families wander on toward the desert caves.".into(),
                 ),
             ],
@@ -351,7 +467,7 @@ impl Pending {
             Dilemma::Gentiles => vec![
                 c(
                     "Hire them",
-                    &[Silver(-2), Fighters(3)],
+                    &[Silver(-2), Fighters(3), Mark(self::Mark::HiredStrangers)],
                     format!("Foreign fighters join the bands at {at}."),
                 ),
                 c(
@@ -370,6 +486,113 @@ impl Pending {
                     "Put them to digging",
                     &[Tunnels(1)],
                     format!("The prisoners dig tunnels at {at}."),
+                ),
+            ],
+            Dilemma::TekoaInforms => vec![
+                c(
+                    "Hunt them down",
+                    &[Fighters(-1), Support(-1), Exposure(-1)],
+                    format!("The talkers of Tekoa are hunted down in the hills around {at}."),
+                ),
+                c(
+                    "Let them talk",
+                    &[Exposure(2), Wrath(2)],
+                    format!("The Romans learn the paths around {at}."),
+                ),
+            ],
+            Dilemma::TekoaReturns => vec![
+                c(
+                    "Arm them",
+                    &[Arms(-2), Fighters(3)],
+                    format!("The men of Tekoa take up arms at {at}."),
+                ),
+                c(
+                    "Send them to the fields",
+                    &[Grain(3), Support(1)],
+                    "The Tekoans bring in their fields for the bands.".into(),
+                ),
+            ],
+            Dilemma::StarFalters => vec![
+                c(
+                    "Show them a sign",
+                    &[Legitimacy(2), Noise(2), Wrath(2)],
+                    "The Nasi rides out in the open, and the villages cheer the star.".into(),
+                ),
+                c(
+                    "Let them doubt",
+                    &[Legitimacy(-3)],
+                    "The talk of a messiah fades, and with it some of the faith.".into(),
+                ),
+            ],
+            Dilemma::CaveFamilies => vec![
+                c(
+                    "Arm their sons",
+                    &[Arms(-2), Fighters(2)],
+                    format!("The sons of the families in the caves join the bands at {at}."),
+                ),
+                c(
+                    "Keep them hidden",
+                    &[Support(1), Tunnels(1)],
+                    format!("The families widen the caves near {at}, and keep still."),
+                ),
+            ],
+            Dilemma::RefugeesCaught => vec![
+                c(
+                    "Abandon the outer tunnels",
+                    &[Tunnels(-1), Exposure(-1)],
+                    format!("The bands at {at} seal the tunnels the families knew of."),
+                ),
+                c(
+                    "Hold and hope",
+                    &[Exposure(2), Wrath(1)],
+                    format!("The bands at {at} stay where they are, and wait."),
+                ),
+            ],
+            Dilemma::StrangersPay => vec![
+                c(
+                    "Pay them",
+                    &[Silver(-3)],
+                    format!("The strangers at {at} are paid."),
+                ),
+                c(
+                    "Send them away",
+                    &[Fighters(-3), Exposure(1)],
+                    format!("The strangers leave {at}, and talk on the way."),
+                ),
+            ],
+            Dilemma::EinGediCommanders => vec![
+                c(
+                    "Demand more",
+                    &[Grain(3), Support(-2)],
+                    "Another threatening letter goes down to Ein Gedi, and more grain comes \
+                     up."
+                    .into(),
+                ),
+                c(
+                    "Ease off",
+                    &[Support(1)],
+                    "The Nasi lets Ein Gedi be.".into(),
+                ),
+            ],
+            Dilemma::Akiva => vec![
+                c(
+                    "Strike to free him",
+                    &[
+                        Fighters(-3),
+                        Noise(3),
+                        Wrath(2),
+                        Legitimacy(2),
+                        Mark(self::Mark::FreedAkiva),
+                    ],
+                    format!(
+                        "Bands from {at} break into the prison at Caesarea and carry Rabbi \
+                         Akiva off into the hills."
+                    ),
+                ),
+                c(
+                    "Mourn him",
+                    &[Legitimacy(-1)],
+                    "Rabbi Akiva is flayed at Caesarea, saying the Shema as he dies.".into(),
                 ),
             ],
         }
@@ -404,13 +627,15 @@ pub fn describe(deltas: &[Delta]) -> String {
             Delta::Exposure(n) => format!("{n:+} exposure"),
             Delta::Tunnels(n) => format!("{n:+} tunnels"),
             Delta::Air => "fresh air".into(),
+            Delta::Wrath(n) => format!("{n:+} Roman wrath"),
+            Delta::Mark(_) => "it will come back".into(),
         })
         .collect::<Vec<_>>()
         .join(", ")
 }
 
 pub(crate) fn apply(s: &mut GameState, p: Pending, choice: &Choice) {
-    use crate::effect::{expose, hear};
+    use crate::effect::{anger, expose, hear};
     let r = p.at;
     let add = |x: &mut i32, n: i32, max: i32| *x = (*x + n).clamp(0, max);
     for d in &choice.deltas {
@@ -425,6 +650,12 @@ pub(crate) fn apply(s: &mut GameState, p: Pending, choice: &Choice) {
             Delta::Noise(n) => hear(s, r, n),
             Delta::Exposure(n) => expose(s, r, n),
             Delta::Air => s.region_mut(r).down = 0,
+            Delta::Wrath(n) => anger(s, r, n),
+            Delta::Mark(mark) => s.marks.push(Marked {
+                mark,
+                at: r,
+                month: s.month,
+            }),
         }
     }
     s.say(choice.told.clone());
@@ -440,9 +671,19 @@ pub(crate) fn draw(s: &mut GameState) {
     if s.goal != Goal::War {
         return;
     }
+    // What was set going comes back first, the oldest first.
+    if let Some(p) = fated(s) {
+        mark_seen(s, p.dilemma);
+        s.dilemma = Some(p);
+        return;
+    }
     let mut options = eligible(s, false);
     if options.is_empty() {
-        s.dilemmas_seen = 0;
+        let fated = Dilemma::ALL
+            .into_iter()
+            .filter(|d| d.fated())
+            .fold(0, |m, d| m | d.bit());
+        s.dilemmas_seen &= fated;
         options = eligible(s, false);
     }
     if options.is_empty() {
@@ -457,11 +698,45 @@ pub(crate) fn draw(s: &mut GameState) {
     s.dilemma = Some(p);
 }
 
+/// The month when Rabbi Akiva is taken, if he is still free.
+pub const AKIVA: u32 = 13;
+
+/// A dilemma that has to come now: the consequence of an earlier answer
+/// whose time has come, or Akiva's arrest.
+fn fated(s: &GameState) -> Option<Pending> {
+    let unseen = |d: Dilemma| s.dilemmas_seen & d.bit() == 0;
+    let mut due = s.marks.clone();
+    due.sort_by_key(|m| m.month);
+    let back = due.into_iter().find_map(|m| {
+        let d = Dilemma::ALL
+            .into_iter()
+            .find(|d| d.cause() == Some(m.mark))?;
+        let at = match d {
+            Dilemma::StarFalters => Betar,
+            Dilemma::EinGediCommanders => EinGedi,
+            // The bands it concerns have left, or are gone.
+            _ if s.region(m.at).fighters <= 0 => return None,
+            _ => m.at,
+        };
+        (unseen(d) && s.month >= m.month + LATER).then_some(Pending { dilemma: d, at })
+    });
+    back.or_else(|| {
+        let at = strongest(s);
+        (unseen(Dilemma::Akiva) && s.month >= AKIVA && s.region(at).fighters >= 3).then_some(
+            Pending {
+                dilemma: Dilemma::Akiva,
+                at,
+            },
+        )
+    })
+}
+
 fn eligible(s: &GameState, again: bool) -> Vec<Pending> {
     let strong = strongest(s);
     let has = |r: RegionId| s.region(r).fighters > 0;
     Dilemma::ALL
         .into_iter()
+        .filter(|d| !d.fated())
         .filter(|d| again || s.dilemmas_seen & d.bit() == 0)
         .filter_map(|dilemma| {
             let at = match dilemma {
@@ -481,6 +756,7 @@ fn eligible(s: &GameState, again: bool) -> Vec<Pending> {
                 | Dilemma::Informers
                 | Dilemma::Gentiles
                 | Dilemma::Prisoners => strong,
+                _ => return None,
             };
             let ok = match dilemma {
                 Dilemma::Tekoa => s.region(Herodium).garrison == 0 || has(Herodium),

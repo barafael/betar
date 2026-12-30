@@ -99,6 +99,8 @@ fn reckon(s: &GameState, deltas: &[dilemma::Delta]) -> i32 {
             Exposure(n) => -3 * n,
             Noise(n) => -n,
             Air => 2,
+            Wrath(n) => -2 * n,
+            Mark(_) => 0,
         })
         .sum()
 }
@@ -240,6 +242,27 @@ fn balance() {
             mean(|s| s.rebel_losses),
             mean(|s| s.roman_losses),
         );
+        let reckonings: Vec<_> = games.iter().filter_map(reckoning::reckon).collect();
+        let mut titles = std::collections::BTreeMap::<&str, u32>::new();
+        for r in &reckonings {
+            *titles.entry(r.title).or_default() += 1;
+        }
+        println!("  endings: {titles:?}");
+        for k in 0..reckonings.first().map_or(0, |r| r.measures.len()) {
+            let n = |v| {
+                reckonings
+                    .iter()
+                    .filter(|r| r.measures[k].verdict == v)
+                    .count()
+            };
+            println!(
+                "  {}: better {} as {} worse {}",
+                reckonings[0].measures[k].name,
+                n(reckoning::Verdict::Better),
+                n(reckoning::Verdict::AsHistory),
+                n(reckoning::Verdict::Worse)
+            );
+        }
         won.push((
             n(Outcome::Established),
             n(Outcome::Crushed),
@@ -366,8 +389,19 @@ fn rollout(mut s: GameState, dice: &mut Dice) -> f32 {
 /// A skilled player: tries each move, plays each out a few times, takes the
 /// best. It sees what the player sees, and the dice it plays out are fresh.
 fn lookahead(s: &GameState, dice: &mut Dice, tries: u32, changed: &[RegionId]) -> Move {
+    lookahead_within(s, dice, tries, changed, |_| true)
+}
+
+/// The lookahead player, weighing only the moves `allowed` lets it.
+fn lookahead_within(
+    s: &GameState,
+    dice: &mut Dice,
+    tries: u32,
+    changed: &[RegionId],
+    allowed: impl Fn(&Move) -> bool,
+) -> Move {
     let mut best = (f32::MIN, Move::End);
-    for m in options(s, changed) {
+    for m in options(s, changed).into_iter().filter(|m| allowed(m)) {
         let mut score = 0.0;
         for _ in 0..tries {
             let mut t = s.clone();
@@ -754,7 +788,15 @@ fn plan_history() {
         }
         let mut changed = vec![];
         loop {
-            let m = lookahead(&s, &mut thinking, tries, &changed);
+            // The rebels never went near Rome's capital on the coast.
+            let m = lookahead_within(&s, &mut thinking, tries, &changed, |m| {
+                !matches!(
+                    m,
+                    Move::Order(_, Order::March { to: Caesarea, .. })
+                        | Move::Order(Caesarea, _)
+                        | Move::Order(_, Order::Trap { road: Caesarea })
+                )
+            });
             match m {
                 Move::Order(r, o) => println!("        Order({r:?}, Order::{o:?}),"),
                 Move::Posture(r, p) => {
@@ -778,4 +820,95 @@ fn plan_history() {
         "// month {} legitimacy {} {:?}",
         s.month, s.legitimacy, s.outcome
     );
+}
+
+/// Rome remembers where it bled: going to ground does not stop it coming,
+/// and finding no one, it burns the villages.
+#[test]
+fn wrath_brings_rome_back() {
+    let mut s = GameState::default();
+    let r = RegionId::Herodium;
+    assert_eq!(rome::target(&s, RegionId::Jerusalem), None);
+    s.region_mut(r).wrath = 3;
+    assert_eq!(rome::target(&s, RegionId::Jerusalem), Some(r));
+    let (_, e, why) = rome::decide(&{
+        let mut t = s.clone();
+        t.phase = Phase::Romans;
+        t
+    })
+    .unwrap();
+    assert!(matches!(e, Effect::MoveColumn { to, .. } if to == r));
+    assert_eq!(why, Why::Avenge(r));
+    // Nobody there: the villages pay.
+    s.phase = Phase::Romans;
+    s.region_mut(r).fighters = 0;
+    s.columns[0].at = r;
+    let support = s.region(r).support;
+    let id = s.columns[0].id;
+    apply_effect(
+        &mut s,
+        &Effect::Sweep {
+            column: id,
+            rolls: [Roll::new(99); 2],
+        },
+    )
+    .unwrap();
+    assert_eq!(s.region(r).support, support - 1);
+    assert_eq!((s.region(r).wrath, s.razed), (0, 1));
+}
+
+/// A trap springs once at full strength on a road; after that Rome walks it
+/// in battle order, and goes around it where another road is as short.
+#[test]
+fn rome_learns_the_roads() {
+    use RegionId::*;
+    let mut s = GameState::default();
+    assert_eq!(
+        s.trap_odds(Betar, Jerusalem, 8),
+        s.trap_odds(Betar, Herodium, 8)
+    );
+    s.wary |= 1 << map::road(Betar, Jerusalem).unwrap();
+    assert!(s.wary(Jerusalem, Betar));
+    assert!(s.trap_odds(Betar, Jerusalem, 8).romans.1 < s.trap_odds(Betar, Herodium, 8).romans.1);
+}
+
+/// An answer comes back: burning Tekoa's houses brings the burned to the
+/// Romans, a couple of months on.
+#[test]
+fn answers_come_back() {
+    let mut s = GameState::new(5);
+    let tekoa = dilemma::Pending {
+        dilemma: dilemma::Dilemma::Tekoa,
+        at: RegionId::Herodium,
+    };
+    apply_effect(
+        &mut s,
+        &Effect::Pose {
+            dilemma: Some(tekoa),
+        },
+    )
+    .unwrap();
+    apply_effect(&mut s, &Effect::Answer { choice: 0 }).unwrap();
+    assert!(s.marked(dilemma::Mark::BurnedTekoa));
+    let mut came = None;
+    while s.outcome.is_none() && came.is_none() {
+        if let Some(p) = s.dilemma {
+            if p.dilemma == dilemma::Dilemma::TekoaInforms {
+                came = Some(s.month);
+            }
+            apply_effect(&mut s, &Effect::Answer { choice: 1 }).unwrap();
+        }
+        apply_effect(&mut s, &Effect::EndRebelPhase).unwrap();
+        rome::finish_phase(&mut s);
+    }
+    assert_eq!(came, Some(1 + dilemma::LATER));
+}
+
+/// The war is measured against history, and doing nothing is worse.
+#[test]
+fn measured_against_history() {
+    let (s, _) = play(4, passive);
+    let r = reckoning::reckon(&s).expect("the war is over");
+    assert!(r.score() < 0, "{}", r.summary());
+    assert_eq!(r.measures.len(), 7);
 }

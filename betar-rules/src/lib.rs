@@ -8,6 +8,7 @@ pub mod dilemma;
 mod effect;
 pub mod history;
 mod map;
+pub mod reckoning;
 pub mod rome;
 mod state;
 #[cfg(test)]

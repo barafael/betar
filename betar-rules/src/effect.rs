@@ -167,6 +167,11 @@ pub fn preview(s: &GameState, r: RegionId, order: Order) -> Result<String, RuleE
             format!("Exposure to 0, but the banner comes down (-{BANNER} legitimacy)")
         }
         Order::Hide => "Exposure to 0".into(),
+        Order::Trap { road } if s.wary(r, road) => format!(
+            "Quiet. Strikes the first column to walk the road to {} this month, but Rome \
+             walks it in battle order now",
+            road.name()
+        ),
         Order::Trap { road } => format!(
             "Quiet. Strikes the first column to walk the road to {} this month, as from hiding",
             road.name()
@@ -370,6 +375,12 @@ pub(crate) fn expose(s: &mut GameState, r: RegionId, by: i32) {
     reg.exposure = (reg.exposure + by).clamp(0, MAX_EXPOSURE);
 }
 
+/// Rome means to avenge `by` more at `r`.
+pub(crate) fn anger(s: &mut GameState, r: RegionId, by: i32) {
+    let reg = s.region_mut(r);
+    reg.wrath = (reg.wrath + by).clamp(0, MAX_WRATH);
+}
+
 /// The Romans hear `by` more of what goes on at `r`.
 pub(crate) fn hear(s: &mut GameState, r: RegionId, by: i32) {
     let reg = s.region_mut(r);
@@ -406,6 +417,8 @@ fn attack(
 fn raise_banner(s: &mut GameState, r: RegionId) {
     if s.region(r).fighters > 0 && !s.region(r).free {
         s.region_mut(r).free = true;
+        s.ever_free |= 1 << r.idx();
+        anger(s, r, BLOW);
         s.legitimacy += BANNER;
         s.say(format!("{} is free! +{BANNER} legitimacy", r.name()));
     }
@@ -454,6 +467,7 @@ fn rebel_order(s: &mut GameState, r: RegionId, order: Order, rolls: [Roll; 2]) {
             let (romans, rebels) = attack(s, r, r, odds, Some(rolls));
             s.region_mut(r).garrison -= romans;
             expose(s, r, order.exposure());
+            anger(s, r, BLOW);
             s.say(format!(
                 "Assault on {name}: {romans} Roman and {rebels} rebel bands lost."
             ));
@@ -487,6 +501,7 @@ fn rebel_order(s: &mut GameState, r: RegionId, order: Order, rolls: [Roll; 2]) {
 /// After a column was hit: the roads around it are no longer safe for the
 /// grain carts, the victory is sung, and the dead are counted.
 fn struck(s: &mut GameState, id: ColumnId, at: RegionId, romans: i32) {
+    anger(s, at, BLOW + romans / GLORY);
     for place in RegionId::ALL {
         if place.near(at) {
             s.region_mut(place).cut = true;
@@ -517,17 +532,26 @@ fn spring(s: &mut GameState, id: ColumnId, from: RegionId, to: RegionId) {
     let waiting = [(from, to), (to, from)]
         .into_iter()
         .find(|&(r, road)| s.region(r).trap == Some(road) && s.region(r).fighters > 0);
-    let Some((r, _)) = waiting else { return };
+    let Some((r, road)) = waiting else { return };
     s.region_mut(r).trap = None;
-    let odds = s.trap_odds(r, c.strength);
+    let wary = s.wary(r, road);
+    let odds = s.trap_odds(r, road, c.strength);
     let (romans, rebels) = attack(s, r, to, odds, None);
     expose(s, r, 2);
     hear(s, r, 2);
+    if let Some(k) = crate::map::road(r, road) {
+        s.wary |= 1 << k;
+    }
     s.say(format!(
-        "The trap on the road from {} to {} springs: {romans} Roman and {rebels} rebel bands \
+        "The trap on the road from {} to {} springs{}: {romans} Roman and {rebels} rebel bands \
          lost.",
         from.name(),
-        to.name()
+        to.name(),
+        if wary {
+            ", but the column marches in battle order"
+        } else {
+            ""
+        }
     ));
     struck(s, id, to, romans);
 }
@@ -644,7 +668,7 @@ fn sweep(s: &mut GameState, i: usize, [rebel_roll, roman_roll]: [Roll; 2]) {
     if reg.fighters > 0 {
         if !s.search_finds(r) {
             s.say(format!("Romans search {name} and find only empty houses."));
-            if rebel_roll.percent() < 50 {
+            if !reprisal(s, r) && rebel_roll.percent() < 50 {
                 s.region_mut(r).support = (reg.support - 1).max(0);
             }
             expose(s, r, -1);
@@ -660,6 +684,8 @@ fn sweep(s: &mut GameState, i: usize, [rebel_roll, roman_roll]: [Roll; 2]) {
         battle(s, r, kill, lost);
         s.clashes.push(r);
         expose(s, r, -1);
+        // Rome has had its vengeance here.
+        s.region_mut(r).wrath = 0;
         s.say(format!(
             "Romans attack {name}: {lost} rebel and {kill} Roman bands lost."
         ));
@@ -678,6 +704,9 @@ fn sweep(s: &mut GameState, i: usize, [rebel_roll, roman_roll]: [Roll; 2]) {
     }
     // Nobody left to hold it: the Romans take the place back.
     if s.region(r).fighters <= 0 && s.columns[i].strength > 0 {
+        if reg.fighters <= 0 {
+            reprisal(s, r);
+        }
         if s.region(r).free {
             lower_banner(s, r);
             s.say(format!("{name} falls. -{BANNER} legitimacy"));
@@ -693,6 +722,24 @@ fn sweep(s: &mut GameState, i: usize, [rebel_roll, roman_roll]: [Roll; 2]) {
     } else {
         remove_dead_columns(s);
     }
+}
+
+/// Rome came to avenge its dead and found no one to fight: it burns the
+/// villages instead, and its anger is spent. Whether it did.
+fn reprisal(s: &mut GameState, r: RegionId) -> bool {
+    let reg = s.region(r);
+    if reg.wrath <= 0 || reg.support <= 0 {
+        return false;
+    }
+    let reg = s.region_mut(r);
+    reg.support -= 1;
+    reg.wrath = 0;
+    s.razed += 1;
+    s.say(format!(
+        "{}: finding no one to fight, the Romans burn the villages in revenge. -1 support",
+        r.name()
+    ));
+    true
 }
 
 /// Strength of the reinforcements landing at the end of a month, if any.
@@ -796,6 +843,7 @@ fn end_month(s: &mut GameState) {
             reg.exposure = (reg.exposure - 1).max(0);
         }
         reg.noise = (reg.noise - 1).max(0);
+        reg.wrath = (reg.wrath - 1).max(0);
         let below = reg.fighters > 0 && reg.hidden() && reg.tunnels > 0;
         reg.down = if below { reg.down + 1 } else { 0 };
         if reg.free {

@@ -32,6 +32,10 @@ pub const SEVERUS: u32 = 9;
 pub const SEVERUS_STRENGTH: i32 = 18;
 /// What his patient searches add to the chance of finding the rebels.
 pub const THOROUGH: i32 = 10;
+/// How long Rome's memory of its dead runs: wrath in a place, 0..=6.
+pub const MAX_WRATH: i32 = 6;
+/// Wrath for every blow struck at Rome in a place.
+pub const BLOW: i32 = 2;
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub struct Region {
@@ -60,6 +64,10 @@ pub struct Region {
     /// leads.
     #[serde(default)]
     pub trap: Option<RegionId>,
+    /// What Rome means to avenge here, 0..=6: it bled here, and remembers
+    /// whether or not it sees anyone. Fades by 1 a month.
+    #[serde(default)]
+    pub wrath: i32,
 }
 
 /// The standing work of the bands in a place. It goes on each month, as the
@@ -250,6 +258,19 @@ pub struct GameState {
     /// Which dilemmas have come, as bits of `Dilemma::ALL`.
     #[serde(default)]
     pub dilemmas_seen: u32,
+    /// What the rebels' answers have set going, to come back later.
+    #[serde(default)]
+    pub marks: Vec<crate::dilemma::Marked>,
+    /// The roads on which a trap has sprung, as bits of `ROADS`: Rome walks
+    /// them in battle order now, and avoids them where it can.
+    #[serde(default)]
+    pub wary: u16,
+    /// Every place the banner has flown, as bits of `RegionId::ALL`.
+    #[serde(default)]
+    pub ever_free: u8,
+    /// Villages Rome has burned in revenge.
+    #[serde(default)]
+    pub razed: i32,
     pub(crate) next_column: u32,
 }
 
@@ -269,6 +290,7 @@ impl Default for GameState {
             down: 0,
             posture: Posture::LieLow,
             trap: None,
+            wrath: 0,
         };
         Self {
             regions: [
@@ -297,6 +319,10 @@ impl Default for GameState {
             goal: Goal::War,
             dilemma: None,
             dilemmas_seen: 0,
+            marks: vec![],
+            wary: 0,
+            ever_free: 0,
+            razed: 0,
             next_column: 1,
         }
     }
@@ -335,6 +361,10 @@ impl GameState {
             goal,
             dilemma,
             dilemmas_seen,
+            marks,
+            wary,
+            ever_free,
+            razed,
             next_column,
         } = self;
         Self {
@@ -356,6 +386,10 @@ impl GameState {
             goal: *goal,
             dilemma: *dilemma,
             dilemmas_seen: *dilemmas_seen,
+            marks: marks.clone(),
+            wary: *wary,
+            ever_free: *ever_free,
+            razed: *razed,
             next_column: *next_column,
         }
     }
@@ -434,14 +468,31 @@ impl GameState {
             .max_by_key(|c| (c.strength, std::cmp::Reverse(c.id.0)))
     }
 
-    /// Loss ranges for bands lying in wait at `r` for a column on the road:
-    /// as from hiding, however seen they are.
-    pub fn trap_odds(&self, r: RegionId, strength: i32) -> Odds {
-        let hidden = Region {
-            exposure: 0,
+    /// Loss ranges for bands lying in wait at `r` for a column on the road to
+    /// `road`: as from hiding, however seen they are, unless a trap sprang
+    /// on that road before and Rome now walks it in battle order.
+    pub fn trap_odds(&self, r: RegionId, road: RegionId, strength: i32) -> Odds {
+        let exposure = if self.wary(r, road) { 2 } else { 0 };
+        let lying = Region {
+            exposure,
             ..self.region(r).clone()
         };
-        Odds::of(&hidden, r, strength, false)
+        Odds::of(&lying, r, strength, false)
+    }
+
+    /// Rome has been caught on the road between `a` and `b` before.
+    pub fn wary(&self, a: RegionId, b: RegionId) -> bool {
+        crate::map::road(a, b).is_some_and(|k| self.wary & (1 << k) != 0)
+    }
+
+    /// Whether the banner has ever flown at `r`.
+    pub fn was_free(&self, r: RegionId) -> bool {
+        self.ever_free & (1 << r.idx()) != 0
+    }
+
+    /// Whether an answer has set this going.
+    pub fn marked(&self, mark: crate::dilemma::Mark) -> bool {
+        self.marks.iter().any(|m| m.mark == mark)
     }
 
     pub fn recruits(&self, r: RegionId) -> i32 {
@@ -513,8 +564,9 @@ impl GameState {
     /// How badly the Romans want a region, judging only by what they can see.
     pub fn alarm(&self, r: RegionId) -> i32 {
         let reg = self.region(r);
-        // Rumors carry even from places the Romans cannot see into.
-        let heard = reg.noise * 2;
+        // Rumors carry even from places the Romans cannot see into, and Rome
+        // does not forget where it bled.
+        let heard = reg.noise * 2 + reg.wrath * 2;
         if reg.exposure < 2 && reg.garrison > 0 {
             return heard;
         }
