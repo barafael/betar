@@ -1,10 +1,12 @@
 //! The Bar Kokhba revolt: a small 3D strategy prototype. See README.md.
 
 mod air;
+mod bar;
 mod buildings;
 mod camera;
 mod dev;
 mod film;
+mod hud;
 mod intent;
 mod keys;
 mod labels;
@@ -68,6 +70,8 @@ fn main() {
             intent::IntentPlugin,
             ui::UiPlugin,
             labels::LabelsPlugin,
+            hud::HudPlugin,
+            bar::BarPlugin,
             dev::DevPlugin,
             keys::KeysPlugin,
             film::FilmPlugin,

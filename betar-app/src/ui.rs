@@ -1,11 +1,11 @@
-//! The interface, in egui. The labels over the world are Bevy's own: see
-//! `labels`.
+//! The interface, in egui. The labels over the world, the top bar and the
+//! button that ends the month are Bevy's own: see `labels` and `bar`.
 
 use crate::session::{self, NewGame, Screen, Session};
 use betar_rules::{
-    GameState, Goal, Holder, MAX_EXPOSURE, MAX_NOISE, MAX_SUPPORT, MAX_TUNNELS, MAX_WRATH,
-    MINT_COST, MONTHS, ORDERS, Order, Outcome, Posture, Region, RegionId, SEVERUS, STARVING,
-    TARGET, dilemma, news, posture_preview, preview, rome,
+    GameState, Goal, Holder, MAX_EXPOSURE, MAX_NOISE, MAX_SUPPORT, MAX_TUNNELS, MAX_WRATH, MONTHS,
+    ORDERS, Order, Outcome, Posture, Region, RegionId, SEVERUS, STARVING, TARGET, dilemma, news,
+    posture_preview, preview, rome,
 };
 use bevy::prelude::*;
 use bevy_egui::{
@@ -17,11 +17,11 @@ use bevy_egui::{
 };
 
 pub(crate) const INK: Color32 = Color32::from_rgb(0x3a, 0x28, 0x1a);
-const FADED: Color32 = Color32::from_rgb(0x7d, 0x66, 0x4c);
+pub(crate) const FADED: Color32 = Color32::from_rgb(0x7d, 0x66, 0x4c);
 pub(crate) const PAPER: Color32 = Color32::from_rgb(0xe9, 0xdf, 0xc8);
 pub(crate) const ROMAN: Color32 = Color32::from_rgb(0x96, 0x26, 0x1c);
-const JUDEAN: Color32 = Color32::from_rgb(0x2a, 0x45, 0x78);
-const EDGE: Color32 = Color32::from_rgb(0xb0, 0x92, 0x62);
+pub(crate) const JUDEAN: Color32 = Color32::from_rgb(0x2a, 0x45, 0x78);
+pub(crate) const EDGE: Color32 = Color32::from_rgb(0xb0, 0x92, 0x62);
 
 pub(crate) fn holder_look(holder: Holder) -> (&'static str, Color32) {
     match holder {
@@ -45,15 +45,9 @@ impl Plugin for UiPlugin {
             (
                 fit,
                 |mut taken: ResMut<Taken>| taken.now.clear(),
+                crate::hud::claim,
                 style,
-                (
-                    top_bar,
-                    strip,
-                    region_panel,
-                    chronicle,
-                    dialogs,
-                    film_caption,
-                )
+                (strip, region_panel, chronicle, dialogs, film_caption)
                     .chain()
                     .run_if(resource_exists::<FontsReady>),
             )
@@ -101,7 +95,7 @@ pub(crate) struct Taken {
 }
 
 impl Taken {
-    fn put(&mut self, name: &'static str, rect: egui::Rect) {
+    pub(crate) fn put(&mut self, name: &'static str, rect: egui::Rect) {
         self.now.push((name, rect));
     }
 
@@ -205,127 +199,9 @@ fn pips(ui: &mut Ui, n: i32, max: i32, color: Color32) {
 }
 
 /// Ends the month, or brings its dilemma back up if it is still open.
-fn end_month(session: &mut Session, screen: &mut Screen) {
+pub(crate) fn end_month(session: &mut Session, screen: &mut Screen) {
     if !session.end_month() {
         screen.dilemma_aside = false;
-    }
-}
-
-/// A name, and its value in bold, in the top bar.
-fn stat(ui: &mut Ui, name: &str, value: impl ToString, color: Color32) -> egui::Response {
-    ui.label(name);
-    ui.label(bold(value.to_string(), 19.0).color(color))
-}
-
-fn top_bar(
-    mut contexts: EguiContexts,
-    mut session: ResMut<Session>,
-    mut screen: ResMut<Screen>,
-    mut taken: ResMut<Taken>,
-    film: Option<Res<crate::film::Film>>,
-) {
-    let Ok(ctx) = contexts.ctx_mut() else { return };
-    let mut help = false;
-    let mut decide = false;
-    let shown = egui::Area::new(egui::Id::new("top"))
-        .anchor(Align2::LEFT_TOP, [14.0, 10.0])
-        .show(ctx, |ui| {
-            paper().inner_margin(egui::vec2(16.0, 7.0)).show(ui, |ui| {
-                let s = session.state();
-                // The row's height up front, so that everything in it lines up.
-                ui.spacing_mut().interact_size.y = 30.0;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 7.0;
-                    let last = s.last_month();
-                    ui.label(bold(format!("Month {} of {last}", s.month.min(last)), 19.0));
-                    ui.separator();
-                    if let Some(t) = s.train() {
-                        let at = format!("{} at {}", t.strength, t.at.name());
-                        stat(ui, "Supply train", at, ROMAN)
-                            .on_hover_text("Destroy it before it reaches Jerusalem");
-                    } else {
-                        stat(
-                            ui,
-                            "Legitimacy",
-                            format!("{} / {TARGET}", s.legitimacy),
-                            JUDEAN,
-                        );
-                        let income = format!("{:+}", s.legitimacy_income());
-                        ui.label(RichText::new(income).color(FADED))
-                            .on_hover_text("Each month, from the places where your banner flies");
-                    }
-                    ui.separator();
-                    stat(ui, "Grain", s.grain, INK);
-                    let net = s.grain_income() - s.upkeep();
-                    let color = if net < 0 { ROMAN } else { FADED };
-                    ui.label(RichText::new(format!("{net:+}")).color(color))
-                        .on_hover_text(format!(
-                            "Harvest {}, eaten {}",
-                            s.grain_income(),
-                            s.upkeep()
-                        ));
-                    ui.separator();
-                    stat(ui, "Weapons", s.arms, INK)
-                        .on_hover_text("Taken from fallen Romans. Recruits need them.");
-                    ui.separator();
-                    if s.goal == Goal::War {
-                        stat(ui, "Silver", s.silver, INK).on_hover_text(format!(
-                            "Taken from fallen Romans, and overstruck as your own coins: \
-                             minting costs {MINT_COST}."
-                        ));
-                        ui.separator();
-                    }
-                    stat(ui, "Fighters", s.fighters(), INK);
-                    ui.separator();
-                    ui.label("Orders");
-                    pips(ui, s.orders, ORDERS, JUDEAN);
-                    ui.separator();
-                    if let Some(p) = s
-                        .dilemma
-                        .filter(|_| screen.dilemma_aside && s.outcome.is_none())
-                    {
-                        let b = egui::Button::new(
-                            RichText::new(format!("Decide: {}", p.title())).color(PAPER),
-                        )
-                        .fill(ROMAN);
-                        decide = ui.add(b).clicked();
-                        ui.separator();
-                    }
-                    help = ui.button("?").clicked();
-                });
-            });
-        });
-    taken.put("top", shown.response.rect);
-    if help {
-        screen.show_help = true;
-    }
-    if decide {
-        screen.dilemma_aside = false;
-    }
-
-    let romans = session.state().romans_moving();
-    let mut end = false;
-    let shown = egui::Area::new(egui::Id::new("end"))
-        .anchor(Align2::RIGHT_BOTTOM, [-14.0, -14.0])
-        .show(ctx, |ui| {
-            if romans {
-                paper().show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(bold("The Romans are moving...", 20.0).color(ROMAN))
-                            .extend(),
-                    )
-                });
-            } else if film.is_none() && session.state().outcome.is_none() {
-                let b = egui::Button::new(bold("End the month", 22.0).color(PAPER)).fill(JUDEAN);
-                end = ui
-                    .add_sized([190.0, 48.0], b)
-                    .on_hover_text("Space")
-                    .clicked();
-            }
-        });
-    taken.put("end", shown.response.rect);
-    if end {
-        end_month(&mut session, &mut screen);
     }
 }
 

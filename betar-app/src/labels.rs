@@ -3,6 +3,7 @@
 //! step with the game.
 
 use crate::camera::View;
+use crate::hud::{Fonts, color};
 use crate::session::{Screen, Session};
 use crate::terrain::{BUILD, region_pos};
 use crate::ui::{self, Taken};
@@ -16,38 +17,9 @@ pub struct LabelsPlugin;
 
 impl Plugin for LabelsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, (fonts, spawn_places).chain())
+        app.add_systems(Startup, spawn_places)
             .add_systems(Update, (spawn_columns, write, place).chain());
     }
-}
-
-/// Old Standard, as the rest of the interface uses it.
-#[derive(Resource)]
-struct Fonts {
-    regular: Handle<Font>,
-    bold: Handle<Font>,
-}
-
-impl Fonts {
-    fn text(&self, bold: bool, size: f32) -> TextFont {
-        TextFont {
-            font: if bold { &self.bold } else { &self.regular }.into(),
-            font_size: FontSize::Px(size),
-            ..default()
-        }
-    }
-}
-
-fn fonts(mut commands: Commands, mut assets: ResMut<Assets<Font>>) {
-    let mut add = |data: &[u8]| assets.add(Font::from_bytes(data.to_vec()));
-    commands.insert_resource(Fonts {
-        regular: add(include_bytes!("../../assets/fonts/OldStandard-Regular.ttf")),
-        bold: add(include_bytes!("../../assets/fonts/OldStandard-Bold.ttf")),
-    });
-}
-
-fn color(c: egui::Color32) -> Color {
-    Color::srgba_u8(c.r(), c.g(), c.b(), c.a())
 }
 
 /// The label over a place.
