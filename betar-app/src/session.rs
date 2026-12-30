@@ -52,9 +52,13 @@ pub struct Session {
 impl Session {
     /// The war, with fresh omens.
     pub fn new() -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64);
+        // The browser has no system clock to ask, but JavaScript does.
+        #[cfg(target_arch = "wasm32")]
+        let seed = (js_sys::Date::now() * 1000.0) as u64 ^ (js_sys::Math::random() * 1e9) as u64;
         Self::with(GameState::new(seed))
     }
 

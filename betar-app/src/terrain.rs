@@ -390,6 +390,10 @@ where
 /// `f` of every point of the grid, shared among all processors. Uses threads of
 /// its own: a task pool might run something that itself waits for the relief.
 fn everywhere<T: Send>(f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    // The browser gives no threads.
+    if cfg!(target_arch = "wasm32") {
+        return (0..NX * NZ).map(f).collect();
+    }
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     let share = (NX * NZ).div_ceil(threads);
     let f = &f;

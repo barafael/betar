@@ -11,3 +11,8 @@ path = "src/main.rs"
 betar-rules = { path = "../betar-rules" }
 bevy = { workspace = true }
 bevy_egui = { workspace = true }
+
+# In the browser: WebGL2, and the clock comes from JavaScript.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy = { workspace = true, features = ["webgl2"] }
+js-sys = "0.3"

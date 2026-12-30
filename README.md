@@ -9,6 +9,8 @@ Some answers to the month's hard choice come back months later (burning Tekoa's 
     cargo run -p betar-app -- --scenario beth-horon
     cargo run -p betar-app -- --history
 
+It also runs in the browser, at https://barafael.github.io/betar/ (WebGL2; built by `.github/workflows/pages.yml` on every push to main). To build it yourself: `cd betar-app && trunk serve --release`.
+
 On Linux it opens through X11 (XWayland), where presenting frames does not stall as it can under Wayland; `BETAR_WAYLAND=1` keeps the native Wayland window.
 
 The second is a three-month puzzle: destroy a supply train in the pass of Beth Horon. It can also be chosen from the opening dialog.

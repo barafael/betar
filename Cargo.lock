@@ -444,6 +444,7 @@ dependencies = [
  "betar-rules",
  "bevy",
  "bevy_egui",
+ "js-sys",
 ]
 
 [[package]]

@@ -47,6 +47,12 @@ fn main() {
                 title: "Betar: the Bar Kokhba revolt".into(),
                 name: Some("betar".into()),
                 resolution: (1600, 900).into(),
+                // In the browser: the page's canvas, as large as the page.
+                canvas: Some("#betar".into()),
+                fit_canvas_to_parent: true,
+                prevent_default_event_handling: true,
+                // Else the page shows through wherever the interface blends.
+                composite_alpha_mode: bevy::window::CompositeAlphaMode::Opaque,
                 ..default()
             }),
             ..default()
