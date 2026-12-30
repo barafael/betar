@@ -34,13 +34,6 @@ fn holder_look(holder: Holder) -> (&'static str, Color32) {
 }
 
 /// The keys for the simple orders, in the order of [`Order::SIMPLE`].
-const KEYS: [KeyCode; 4] = [
-    KeyCode::Digit1,
-    KeyCode::Digit2,
-    KeyCode::Digit3,
-    KeyCode::Digit4,
-];
-
 fn seen(reg: &Region) -> &'static str {
     if reg.hidden() { "hidden" } else { "seen" }
 }
@@ -49,7 +42,7 @@ pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, hotkeys).add_systems(
+        app.add_systems(
             EguiPrimaryContextPass,
             (
                 style,
@@ -165,29 +158,6 @@ fn pips(ui: &mut Ui, n: i32, max: i32, color: Color32) {
 fn end_month(session: &mut Session, screen: &mut Screen) {
     if !session.end_month() {
         screen.dilemma_aside = false;
-    }
-}
-
-fn hotkeys(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut session: ResMut<Session>,
-    mut screen: ResMut<Screen>,
-) {
-    if screen.show_help || session.state().outcome.is_some() {
-        return;
-    }
-    if keys.any_just_pressed([KeyCode::Space, KeyCode::Enter]) {
-        end_month(&mut session, &mut screen);
-    }
-    if keys.just_pressed(KeyCode::Escape) {
-        screen.selected = None;
-    }
-    if let Some(r) = screen.selected {
-        for (order, key) in Order::SIMPLE.into_iter().zip(KEYS) {
-            if keys.just_pressed(key) && preview(session.state(), r, order).is_ok() {
-                session.order(r, order);
-            }
-        }
     }
 }
 
@@ -543,13 +513,14 @@ fn postures(ui: &mut Ui, s: &GameState, r: RegionId) -> Option<Posture> {
         );
     });
     ui.columns(4, |cols| {
-        for (col, p) in cols.iter_mut().zip(Posture::ALL) {
+        for (k, (col, p)) in cols.iter_mut().zip(Posture::ALL).enumerate() {
             col.vertical_centered_justified(|ui| {
                 let on = reg.posture == p;
+                let name = format!("⇧{} {}", k + 1, p.name());
                 let b = if on {
-                    egui::Button::new(RichText::new(p.name()).color(PAPER)).fill(JUDEAN)
+                    egui::Button::new(RichText::new(name).color(PAPER)).fill(JUDEAN)
                 } else {
-                    egui::Button::new(p.name())
+                    egui::Button::new(name)
                 };
                 if ui.add(b).clicked() && !on {
                     chosen = Some(p);
@@ -609,16 +580,16 @@ fn traps(
     let mut chosen = None;
     ui.separator();
     ui.vertical_centered(|ui| {
-        ui.label(bold("Lie in wait on the road to", 16.0))
+        ui.label(bold("Lie in wait on the road to   (T, then 1-9)", 16.0))
             .on_hover_text(
                 "Quiet until it springs: the first column to walk the \
              road during the Roman phase is struck, as from hiding. \
              If none comes, the order is spent.",
             );
     });
-    for road in r.neighbors() {
+    for (k, road) in r.neighbors().enumerate() {
         ui.horizontal(|ui| {
-            let b = egui::Button::new(road.name());
+            let b = egui::Button::new(format!("{} {}", k + 1, road.name()));
             if ui.add_sized([120.0, 28.0], b).clicked() {
                 chosen = Some(Order::Trap { road });
             }
@@ -650,18 +621,23 @@ fn marches(ui: &mut Ui, s: &GameState, r: RegionId) -> Option<Order> {
     let fighters = s.region(r).fighters;
     let mut chosen = None;
     ui.separator();
-    ui.vertical_centered(|ui| ui.label(bold("March to", 16.0)));
+    ui.vertical_centered(|ui| {
+        ui.label(bold(
+            "March to   (M, the place, then 1 half or 2 all)",
+            16.0,
+        ))
+    });
     ui.spacing_mut().interact_size.y = 28.0;
-    for to in r.paths() {
+    for (k, to) in r.paths().enumerate() {
         ui.horizontal(|ui| {
             ui.add_sized(
                 [120.0, 28.0],
-                egui::Label::new(to.name()).halign(egui::Align::Center),
+                egui::Label::new(format!("{} {}", k + 1, to.name())).halign(egui::Align::Center),
             );
             let gap = ui.spacing().item_spacing.x;
             let wide = (ui.available_width() - gap) / 2.0;
-            let half = (fighters + 1) / 2;
-            for (count, what) in [(half, "half"), (fighters, "all")] {
+            let [half, all] = crate::keys::march_counts(fighters);
+            for (count, what) in [(half, "half"), (all, "all")] {
                 let b = egui::Button::new(format!("{what} ({count})"));
                 if ui.add_sized([wide, 28.0], b).clicked() {
                     chosen = Some(Order::March { to, count });
@@ -787,7 +763,7 @@ fn dialogs(
                 "{score}Roman bands lost: {}. Rebel bands lost: {}.",
                 s.roman_losses, s.rebel_losses
             ));
-            again = ui.button(bold("Rise again", 20.0)).clicked();
+            again = ui.button(bold("Rise again   (Enter)", 20.0)).clicked();
         });
         if again {
             let next = session.again();
@@ -817,9 +793,9 @@ fn dialogs(
                 )
                 .color(FADED),
             );
-            close = ui.button(bold("Begin", 20.0)).clicked();
+            close = ui.button(bold("Begin   (Enter)", 20.0)).clicked();
         });
-        if close || ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if close {
             screen.show_help = false;
         }
     } else if screen.show_help {
@@ -860,14 +836,16 @@ fn dialogs(
                 RichText::new(format!(
                     "Click a place to set its work and give orders: one per place and {ORDERS} \
                      per month. Space ends the month. Drag or WASD to move, right-drag to turn, \
-                     wheel to zoom."
+                     wheel to zoom. From the keyboard: Tab picks a place, 1-4 give its \
+                     orders, Shift+1-4 set its work, T lies in wait and M marches; F1 \
+                     brings this back."
                 ))
                 .color(FADED),
             );
             ui.horizontal(|ui| {
-                close = ui.button(bold("Begin the war", 20.0)).clicked();
+                close = ui.button(bold("Begin the war   (Enter)", 20.0)).clicked();
                 if ui
-                    .button(bold("Or: The Ascent of Beth Horon", 17.0))
+                    .button(bold("Or: The Ascent of Beth Horon   (B)", 17.0))
                     .on_hover_text("A three-month puzzle: one supply train, one pass")
                     .clicked()
                 {
@@ -882,7 +860,7 @@ fn dialogs(
                 &mut new_game,
                 Session::beth_horon(),
             );
-        } else if close || ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+        } else if close {
             screen.show_help = false;
         }
     } else if let Some(p) = session
@@ -899,7 +877,7 @@ fn dialogs(
             ui.add_space(4.0);
             for (k, c) in p.choices().iter().enumerate() {
                 let can = p.affordable(s, c);
-                let b = egui::Button::new(bold(c.label, 19.0));
+                let b = egui::Button::new(bold(format!("{}   {}", k + 1, c.label), 19.0));
                 if ui.add_enabled(can, b).clicked() {
                     picked = Some(k as u8);
                 }
@@ -913,7 +891,7 @@ fn dialogs(
             }
             ui.add_space(4.0);
             aside = ui
-                .button(RichText::new("Look at the map first").color(FADED))
+                .button(RichText::new("Look at the map first   (Esc)").color(FADED))
                 .clicked();
         });
         if let Some(k) = picked {

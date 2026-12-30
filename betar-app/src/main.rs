@@ -5,7 +5,9 @@ mod buildings;
 mod camera;
 mod dev;
 mod intent;
+mod keys;
 mod lowpoly;
+mod report;
 mod scene;
 mod session;
 mod terrain;
@@ -58,6 +60,8 @@ fn main() {
             intent::IntentPlugin,
             ui::UiPlugin,
             dev::DevPlugin,
+            keys::KeysPlugin,
+            report::ReportPlugin,
         ))
         .run();
 }
