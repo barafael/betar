@@ -312,7 +312,7 @@ fn blocks(s: &GameState, r: RegionId, intents: &[Intent]) -> Vec<Block> {
     let reg = s.region(r);
     let (status, color) = holder_look(reg.holder());
     let mut b = vec![
-        Head(r.name().into(), format!("{status}. {}", r.blurb()), color),
+        Head(r.bilingual(), format!("{status}. {}", r.blurb()), color),
         Rule,
         Stat(
             "Fighters",

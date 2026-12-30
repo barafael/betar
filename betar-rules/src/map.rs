@@ -72,6 +72,28 @@ impl RegionId {
         }
     }
 
+    pub fn hebrew(self) -> &'static str {
+        match self {
+            Caesarea => "קיסריה",
+            Shephelah => "השפלה",
+            Betar => "ביתר",
+            Jerusalem => "ירושלים",
+            Herodium => "הרודיון",
+            EinGedi => "עין גדי",
+            BethHoron => "בית חורון",
+        }
+    }
+
+    /// Hebrew name with the romanized name in parentheses, isolated so mixed
+    /// RTL/LTR text keeps the parentheses in order.
+    pub fn bilingual(self) -> String {
+        format!(
+            "\u{200E}\u{2067}{}\u{2069} ({})",
+            self.hebrew(),
+            self.name()
+        )
+    }
+
     pub fn blurb(self) -> &'static str {
         match self {
             Caesarea => "Herod's port and seat of the Roman governor. Reinforcements land here.",

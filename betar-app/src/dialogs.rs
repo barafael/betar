@@ -209,7 +209,7 @@ fn blocks(session: &Session, screen: &Screen, filming: bool) -> Vec<Block> {
                 format!(
                     "Click a region for orders ({ORDERS}/month, 1 per region) and standing work. \
                      Space: end month. Drag/WASD: pan, right-drag: rotate, wheel: zoom. Keys: Tab \
-                     selects, 1-4 orders, Shift+1-4 work, T trap, M march, F1 help."
+                     selects, 1-4 orders, Shift+1-4 work, T trap, M march, F font, F1 help."
                 ),
                 FADED,
             ),
@@ -230,7 +230,7 @@ fn blocks(session: &Session, screen: &Screen, filming: bool) -> Vec<Block> {
         .filter(|_| !filming && !screen.dilemma_aside && s.planning())
     {
         let mut b = vec![
-            Small(format!("Month {} - {}", s.month, p.at.name()), FADED),
+            Small(format!("Month {} - {}", s.month, p.at.bilingual()), FADED),
             Title(p.title().into()),
             text(&p.text()),
         ];

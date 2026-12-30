@@ -65,7 +65,7 @@ fn spawn_places(mut commands: Commands, fonts: Res<Fonts>) {
             .with_children(|p| {
                 p.spawn((
                     Head,
-                    Text::new(r.name()),
+                    Text::new(r.bilingual()),
                     fonts.text(true, 18.0),
                     TextLayout::justify(Justify::Center),
                 ));
