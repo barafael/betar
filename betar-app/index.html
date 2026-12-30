@@ -8,10 +8,13 @@
     data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue" />
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #e9dcc0; }
-    canvas#betar { display: block; width: 100%; height: 100%; outline: none; }
+    canvas#betar {
+      position: relative; z-index: 1; display: block; width: 100%; height: 100%; outline: none;
+    }
+    /* Behind the canvas: the game's first frame covers it. */
     #loading {
-      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-      font: 22px Georgia, serif; color: #4a3b28; pointer-events: none;
+      position: fixed; inset: 0; z-index: 0; display: flex; align-items: center;
+      justify-content: center; font: 22px Georgia, serif; color: #4a3b28; pointer-events: none;
     }
   </style>
 </head>
@@ -19,14 +22,11 @@
   <div id="loading">Judea, 132 CE. Loading...</div>
   <canvas id="betar" tabindex="0"></canvas>
   <script>
-    // Hide the loading line once the game draws, and give it the keyboard.
-    const canvas = document.getElementById("betar");
-    new ResizeObserver(() => {
-      if (canvas.width > 300) {
-        document.getElementById("loading").remove();
-        canvas.focus();
-      }
-    }).observe(canvas);
+    // Once the game runs, the loading line goes and the game takes the keyboard.
+    addEventListener("TrunkApplicationStarted", () => {
+      document.getElementById("loading")?.remove();
+      document.getElementById("betar").focus();
+    });
   </script>
 </body>
 </html>

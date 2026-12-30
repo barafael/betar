@@ -45,6 +45,7 @@ impl Plugin for UiPlugin {
         app.init_resource::<Taken>().add_systems(
             EguiPrimaryContextPass,
             (
+                fit,
                 style,
                 (
                     labels,
@@ -60,6 +61,24 @@ impl Plugin for UiPlugin {
             )
                 .chain(),
         );
+    }
+}
+
+/// The screen the interface is laid out for, in logical pixels.
+const LAID_OUT: egui::Vec2 = egui::vec2(1600.0, 900.0);
+
+/// On a smaller screen, or one scaled up (a browser on a high-density display
+/// gives far fewer logical pixels), the interface zooms out until it fits,
+/// never in. Only egui zooms: the window and the 3D view keep their scale.
+fn fit(mut contexts: EguiContexts, window: Single<&Window, With<bevy::window::PrimaryWindow>>) {
+    let Ok(ctx) = contexts.ctx_mut() else { return };
+    let (w, h) = (window.width(), window.height());
+    if w < 1.0 || h < 1.0 {
+        return;
+    }
+    let zoom = (w / LAID_OUT.x).min(h / LAID_OUT.y).clamp(0.55, 1.0);
+    if (ctx.zoom_factor() - zoom).abs() > 0.005 {
+        ctx.set_zoom_factor(zoom);
     }
 }
 
@@ -217,9 +236,11 @@ fn labels(
     let Ok(ctx) = contexts.ctx_mut() else { return };
     taken.last = std::mem::take(&mut taken.now);
     let (camera, tf) = *cam;
+    // The camera speaks in logical pixels, egui in points, zoomed by `fit`.
+    let zoom = ctx.zoom_factor();
     let spot = |p: Vec3| {
         let q = camera.world_to_viewport(tf, p).ok()?;
-        Some(egui::pos2(q.x, q.y))
+        Some(egui::pos2(q.x, q.y) / zoom)
     };
     // Each label goes where it hangs, or higher up, clear of the labels of its
     // kind placed before it; one that would lie under a panel is left out.
