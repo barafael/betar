@@ -15,35 +15,24 @@ impl Plugin for HudPlugin {
         app.init_resource::<Taken>()
             .add_systems(PreStartup, fonts)
             .add_systems(Startup, spawn_tip)
-            .add_systems(Update, (light, tip, thumbs, cycle_font))
+            .add_systems(Update, (light, tip, thumbs))
             // Before anything is placed against them: last frame's layout.
             .add_systems(PreUpdate, claim)
             .add_observer(wheel);
     }
 }
 
-struct Face {
-    name: &'static str,
+/// David Libre (Hebrew + Latin), as the rest of the interface uses it.
+#[derive(Resource)]
+pub struct Fonts {
     regular: Handle<Font>,
     bold: Handle<Font>,
 }
 
-/// The loaded Hebrew + Latin font families; press F to cycle between them.
-#[derive(Resource)]
-pub struct Fonts {
-    faces: [Face; 4],
-    current: usize,
-}
-
 impl Fonts {
-    pub fn name(&self) -> &'static str {
-        self.faces[self.current].name
-    }
-
     pub fn text(&self, bold: bool, size: f32) -> TextFont {
-        let face = &self.faces[self.current];
         TextFont {
-            font: if bold { &face.bold } else { &face.regular }.into(),
+            font: if bold { &self.bold } else { &self.regular }.into(),
             font_size: FontSize::Px(size),
             ..default()
         }
@@ -52,57 +41,10 @@ impl Fonts {
 
 fn fonts(mut commands: Commands, mut assets: ResMut<Assets<Font>>) {
     let mut add = |data: &[u8]| assets.add(Font::from_bytes(data.to_vec()));
-    let faces = [
-        Face {
-            name: "Frank Ruhl Libre",
-            regular: add(include_bytes!(
-                "../../assets/fonts/FrankRuhlLibre-Regular.ttf"
-            )),
-            bold: add(include_bytes!("../../assets/fonts/FrankRuhlLibre-Bold.ttf")),
-        },
-        Face {
-            name: "Cardo",
-            regular: add(include_bytes!("../../assets/fonts/Cardo-Regular.ttf")),
-            bold: add(include_bytes!("../../assets/fonts/Cardo-Bold.ttf")),
-        },
-        Face {
-            name: "David Libre",
-            regular: add(include_bytes!("../../assets/fonts/DavidLibre-Regular.ttf")),
-            bold: add(include_bytes!("../../assets/fonts/DavidLibre-Bold.ttf")),
-        },
-        Face {
-            name: "Bona Nova",
-            regular: add(include_bytes!("../../assets/fonts/BonaNova-Regular.ttf")),
-            bold: add(include_bytes!("../../assets/fonts/BonaNova-Bold.ttf")),
-        },
-    ];
-    info!("Font: {}", faces[0].name);
-    commands.insert_resource(Fonts { faces, current: 0 });
-}
-
-/// Press F to cycle through the four font families live.
-fn cycle_font(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut fonts: ResMut<Fonts>,
-    mut texts: Query<&mut TextFont>,
-) {
-    if !keys.just_pressed(KeyCode::KeyF) {
-        return;
-    }
-    let prev = fonts.current;
-    fonts.current = (fonts.current + 1) % fonts.faces.len();
-    let old_bold: FontSource = (&fonts.faces[prev].bold).into();
-    let old_reg: FontSource = (&fonts.faces[prev].regular).into();
-    let new_bold: FontSource = (&fonts.faces[fonts.current].bold).into();
-    let new_reg: FontSource = (&fonts.faces[fonts.current].regular).into();
-    for mut tf in &mut texts {
-        if tf.font == old_bold {
-            tf.font = new_bold.clone();
-        } else if tf.font == old_reg {
-            tf.font = new_reg.clone();
-        }
-    }
-    info!("Font: {}", fonts.name());
+    commands.insert_resource(Fonts {
+        regular: add(include_bytes!("../../assets/fonts/DavidLibre-Regular.ttf")),
+        bold: add(include_bytes!("../../assets/fonts/DavidLibre-Bold.ttf")),
+    });
 }
 
 /// The fill of a button, idle and under the pointer.

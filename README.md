@@ -22,7 +22,7 @@ The third is a film: the war as it went, from Hadrian's departure to the siege o
 | `betar-rules` | the rules, without Bevy: every change is an `Effect` with pre-rolled dice, applied by `apply_effect`; `rome` is the Roman commander |
 | `betar-app` | the game: low-poly world, units, camera, interface in Bevy UI |
 
-Everything visible is generated in code; the only assets are the font (Old Standard, OFL) and the old map around the world (public domain, see `assets/map/SOURCE.txt`).
+Everything visible is generated in code; the only assets are the font (David Libre, OFL) and the old map around the world (public domain, see `assets/map/SOURCE.txt`).
 
 The balance test plays 300 games with each of three simple bots, and prints how their wars measure against history:
 
