@@ -135,7 +135,7 @@ fn blocks(session: &Session, screen: &Screen, filming: bool) -> Vec<Block> {
                 Row(vec![
                     Press {
                         quiet: true,
-                        ..Press::new("Back to the war   (Esc)", 17.0, Act::After(false))
+                        ..Press::new("Back   (Esc)", 17.0, Act::After(false))
                     },
                     Press::new("Play again   (Enter)", 17.0, Act::Again),
                 ]),
@@ -171,8 +171,8 @@ fn blocks(session: &Session, screen: &Screen, filming: bool) -> Vec<Block> {
         if reckoning.is_some() {
             b.push(Row(vec![
                 Press {
-                    tip: Some("What history records after the fall of Betar."),
-                    ..Press::new("What came after   (A)", 19.0, Act::After(true))
+                    tip: Some("What happened after Betar fell in 135 CE."),
+                    ..Press::new("Aftermath   (A)", 19.0, Act::After(true))
                 },
                 Press::new("Play again   (Enter)", 19.0, Act::Again),
             ]));
@@ -184,22 +184,21 @@ fn blocks(session: &Session, screen: &Screen, filming: bool) -> Vec<Block> {
         vec![
             Title("The Ascent of Beth Horon".into()),
             Lead(
-                "Destroy the Roman supply train before it reaches Jerusalem.".into(),
+                "Destroy the supply train before it reaches Jerusalem.".into(),
                 JUDEAN,
                 19.0,
             ),
             text(
-                "A supply train (6) leaves Caesarea, enters Beth Horon after month 2, and reaches \
-                 Jerusalem after month 3. A legion (8) marches from Jerusalem to escort it.",
+                "Train (6): Caesarea -> Beth Horon (end of month 2) -> Jerusalem (end of month 3). \
+                 Legion (8) marches from Jerusalem to escort it.",
             ),
             text(
-                "You cannot ambush a train while a legion guards it or behind garrison walls. The \
-                 legion chases loud activity (foraging, recruiting, storming). Only rebel bands \
-                 can use the hill track from Betar to Beth Horon.",
+                "You cannot ambush a guarded train or inside a garrison. Draw the legion off with \
+                 loud work (foraging, recruiting, storming). Only rebels can use the Betar-Beth \
+                 Horon hill track.",
             ),
             Text(
-                "Clean victory: destroy the train with at most 2 bands lost and Betar hidden."
-                    .into(),
+                "Clean win: destroy the train, <=2 bands lost, Betar hidden.".into(),
                 FADED,
             ),
             Wide(Press::new("Begin   (Enter)", 20.0, Act::Begin)),
@@ -208,53 +207,49 @@ fn blocks(session: &Session, screen: &Screen, filming: bool) -> Vec<Block> {
         vec![
             Title("Betar: Judea, 132 CE".into()),
             text(&format!(
-                "Emperor Hadrian has left the East, and Shimon ben Kosiba (Bar Kokhba) leads \
-                 Judea in revolt. In month {SEVERUS}, Rome's general Julius Severus arrives from \
-                 Britain with two armies of {SEVERUS_STRENGTH}, searching thoroughly and starving \
-                 encircled bands."
+                "132 CE: Hadrian leaves the East; Shimon ben Kosiba (Bar Kokhba) leads Judea in \
+                 revolt. In month {SEVERUS}, Julius Severus arrives from Britain with two columns \
+                 of {SEVERUS_STRENGTH}, searching harder and starving encircled bands."
             )),
             Lead(
                 format!(
-                    "Outperform history. Reach {TARGET} legitimacy in {MONTHS} months to found a \
-                     state."
+                    "Outperform history, or reach {TARGET} legitimacy in {MONTHS} months to found \
+                     a state."
                 ),
                 JUDEAN,
                 19.0,
             ),
             text(&format!(
-                "Clear a garrison to liberate a region for monthly legitimacy and grain, then \
-                 mint coins ({MINT_COST} silver). Only garrisons of {STORMABLE} or fewer can be \
-                 stormed; starve larger ones by ambushing nearby columns. Dead Romans drop \
-                 weapons and silver."
+                "Clear garrisons to liberate regions (monthly legitimacy and grain) and mint \
+                 coins ({MINT_COST} silver). Storm garrisons up to {STORMABLE}; starve larger \
+                 ones via nearby ambushes. Dead Romans drop weapons and silver."
             )),
             text(
-                "Open action raises exposure; red arrows show where Roman columns move next. From \
-                 hiding (exposure 0-1), ambushes deal sure, stronger hits. Quiet road traps strike \
-                 passing columns, though Rome marches alert on a road after being trapped once. \
-                 Rome returns where it took losses (wrath) and razes villages if it finds no one.",
+                "Red arrows show Roman moves. Hidden bands (exposure 0-1) deal sure, stronger \
+                 ambushes; road traps hit passing columns quietly (Rome marches alert on a road \
+                 after one trap). Rome returns where it bled (wrath) and razes empty villages.",
             ),
             text(
-                "Each region runs its standing work every month unless given an order: Lie low, \
-                 Dig tunnels, Forage grain, or Recruit. Fighters eat grain each month. Historical \
-                 events bring choices with lasting consequences.",
+                "Unordered regions run standing work each month (Lie low, Dig, Forage, Recruit). \
+                 Fighters eat grain. Monthly historical events carry lasting effects.",
             ),
             Text(
                 format!(
-                    "Click a region for orders ({ORDERS}/month, 1 per region) and standing work. \
-                     Space: end month. Drag/WASD: pan, right-drag: rotate, wheel: zoom. Keys: Tab \
-                     selects, 1-4 orders, Shift+1-4 work, T trap, M march, F1 help."
+                    "Click a region: {ORDERS} orders/month (1/region) + standing work. Space: end \
+                     month. Drag/WASD: pan, right-drag: rotate, wheel: zoom. Tab, 1-4, Shift+1-4, \
+                     T trap, M march, F1 help."
                 ),
                 FADED,
             ),
-            Wide(Press::new("Start war   (Enter)", 21.0, Act::Begin)),
+            Wide(Press::new("Start   (Enter)", 21.0, Act::Begin)),
             Row(vec![
                 Press {
-                    tip: Some("3-month tactical puzzle: intercept a supply train in the pass."),
-                    ..Press::new("Beth Horon Puzzle   (B)", 16.0, Act::Puzzle)
+                    tip: Some("3-month puzzle: ambush a supply train in the pass."),
+                    ..Press::new("Beth Horon puzzle   (B)", 16.0, Act::Puzzle)
                 },
                 Press {
-                    tip: Some("Watch the 132-135 CE revolt play out under the game's rules."),
-                    ..Press::new("Watch Historical Replay   (H)", 16.0, Act::Film)
+                    tip: Some("Watch 132-135 CE unfold under the game's rules."),
+                    ..Press::new("Historical replay   (H)", 16.0, Act::Film)
                 },
             ]),
         ]

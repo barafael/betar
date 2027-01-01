@@ -342,39 +342,34 @@ fn blocks(s: &GameState, r: RegionId, intents: &[Intent]) -> Vec<Block> {
         ),
         Stat(
             "Exposure",
-            Some(
-                "Roman visibility. 0-1: hidden (surprise ambushes). 4-5: columns attack on arrival.",
-            ),
+            Some("0-1: hidden (surprise ambush). 4-5: attacked on arrival."),
             Value::Pips(reg.exposure, MAX_EXPOSURE, ROMAN, Some(seen(reg).into())),
         ),
         Stat(
             "Tunnels",
-            Some("Better cover and harder to find. Deep tunnels (2+) can be smoked out if found."),
+            Some("Cover in battle, harder to find. Level 2+ can be smoked out."),
             Value::Pips(reg.tunnels, MAX_TUNNELS, INK, None),
         ),
         Stat(
             "Support",
-            Some("Village goodwill. Spent by foraging and recruiting."),
+            Some("Village goodwill; spent by foraging and recruiting."),
             Value::Pips(reg.support, MAX_SUPPORT, JUDEAN, None),
         ),
         Stat(
             "Noise",
-            Some("Draws columns even while hidden. Fades 1/month."),
+            Some("Draws columns even while hidden (-1/mo)."),
             Value::Pips(reg.noise, MAX_NOISE, ROMAN, None),
         ),
         Stat(
             "Wrath",
-            Some(
-                "Roman retaliation where they lost men. Draws columns; if empty, Rome razes \
-                 villages (-1 support). Fades 1/month.",
-            ),
+            Some("Roman retaliation (-1/mo). Draws columns; empty regions lose 1 support."),
             Value::Pips(reg.wrath, MAX_WRATH, ROMAN, None),
         ),
     ];
     if reg.down > 0 {
         b.push(Stat(
             "Air",
-            Some("Staying underground fouls tunnel air (+5% find chance/month, max +20%)."),
+            Some("Stale tunnel air adds +5% find chance/mo (max +20%)."),
             Value::Text(
                 format!("stale ({} mo): +{}% find chance", reg.down, reg.stale()),
                 ROMAN,
@@ -392,14 +387,14 @@ fn blocks(s: &GameState, r: RegionId, intents: &[Intent]) -> Vec<Block> {
             color: if finds { ROMAN } else { FADED },
             bold: false,
             tip: Some(format!(
-                "This month's search roll is fixed ({}% chance).",
+                "Search roll is fixed this month ({}% chance).",
                 s.search_chance(r)
             )),
         });
         b.push(Rule);
         b.push(heading(
             "Standing work",
-            Some("Runs at month end unless you give an order here. Costs no order."),
+            Some("Runs at month end if no order was given here. Free."),
         ));
         b.push(Postures(reg.posture));
         let mut said = posture_preview(s, r, reg.posture);
@@ -423,7 +418,7 @@ fn blocks(s: &GameState, r: RegionId, intents: &[Intent]) -> Vec<Block> {
         b.push(Rule);
         b.push(heading(
             "Trap a road   (T, 1-9)",
-            Some("Quiet. Surprise-attacks the first Roman column to use this road this month."),
+            Some("Quiet. Surprise-attacks the first column on this road this month."),
         ));
         for (k, road) in r.neighbors().enumerate() {
             let (said, color) = match rome::foretold_on(s, intents, r, road) {

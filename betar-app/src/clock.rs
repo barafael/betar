@@ -144,7 +144,7 @@ fn spawn(mut commands: Commands, fonts: Res<Fonts>, mut images: ResMut<Assets<Im
                 Fades(1.0),
             ));
             p.spawn((
-                Text::new("The water runs."),
+                Text::new("Loading..."),
                 fonts.text(false, 15.0),
                 TextColor(FADED),
                 Fades(1.0),

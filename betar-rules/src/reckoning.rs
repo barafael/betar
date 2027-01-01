@@ -107,7 +107,7 @@ pub fn reckon(s: &GameState) -> Option<Reckoning> {
     measure(
         "The war",
         yours,
-        "Lasted 3.5 years (132-135 CE) before ending in starvation and siege",
+        "3.5 years (132-135 CE), ended in siege and starvation",
         verdict,
     );
 
@@ -122,7 +122,7 @@ pub fn reckon(s: &GameState) -> Option<Reckoning> {
     measure(
         "Betar",
         yours,
-        "Fell after a long siege, traditionally on 9 Av, 135 CE",
+        "Fell after a long siege (traditionally 9 Av, 135 CE)",
         verdict,
     );
 
@@ -137,7 +137,7 @@ pub fn reckon(s: &GameState) -> Option<Reckoning> {
     measure(
         "Jerusalem",
         yours,
-        "Rebels minted coins for its freedom; historians debate if they held it",
+        "Coins prayed for its freedom; whether rebels held it is debated",
         verdict,
     );
 
@@ -152,7 +152,7 @@ pub fn reckon(s: &GameState) -> Option<Reckoning> {
     measure(
         "Roman losses",
         format!("{dead} bands"),
-        "Heavy enough that Hadrian dropped 'I and the legions are well' to the Senate",
+        "So heavy Hadrian omitted 'I and the legions are well' to the Senate",
         verdict,
     );
 
@@ -172,7 +172,7 @@ pub fn reckon(s: &GameState) -> Option<Reckoning> {
     measure(
         "Villages",
         format!("Support {goodwill}/{GOODWILL}{burned}"),
-        "Cassius Dio reports 985 villages razed and Judea depopulated",
+        "Dio claims 985 villages razed and Judea depopulated",
         verdict,
     );
 
@@ -201,7 +201,7 @@ pub fn reckon(s: &GameState) -> Option<Reckoning> {
     measure(
         "Legitimacy",
         format!("{legitimacy}/{TARGET}"),
-        "Issued coins, land leases, and courts in Shimon's name for three years",
+        "Coins, leases, and courts issued in Shimon's name for 3 years",
         verdict,
     );
 
@@ -216,33 +216,30 @@ pub fn reckon(s: &GameState) -> Option<Reckoning> {
     let (title, text) = match outcome {
         Outcome::Established => (
             "Year One of the Redemption",
-            "Your coins circulate and courts sit in the open. Severus holds the coast and calls \
-             for reinforcements, but for now an independent Judea stands.",
+            "Your coins circulate and courts sit openly. Severus holds the coast and calls for \
+             legions, but Judea stands.",
         ),
         Outcome::Crushed => (
             "Revolt Crushed",
-            "The last bands scatter into the desert caves, ending sooner than the historical \
-             revolt of 132-135 CE.",
+            "The last bands scatter into desert caves - sooner than the 132-135 CE revolt.",
         ),
         _ if score >= 3 => (
             "Hadrian Counts the Cost",
-            "Severus controls the valleys, not the war. Roman losses mount and the Senate \
-             questions the price - further than the revolt reached in history.",
+            "Severus holds the valleys, not the war. Roman losses mount and the Senate balks - \
+             farther than history ever got.",
         ),
         _ if score >= 1 => (
             "Betar Holds",
-            "Severus avoided open battle and starved the countryside, as in history, but your \
-             revolt remains stronger than Bar Kokhba's did.",
+            "Severus starved the countryside as in history, but your revolt stands stronger than \
+             Bar Kokhba's did.",
         ),
         _ if score == 0 => (
             "Betar is besieged",
-            "Severus avoided open battle, starved the valleys one by one, and dug in around \
-             Betar - just as in 135 CE.",
+            "Severus starved the valleys one by one and dug in around Betar, as in 135 CE.",
         ),
         _ => (
             "Worse Than History",
-            "Severus broke the countryside faster than in 135 CE. Roman legions close around \
-             what remains.",
+            "Severus broke Judea faster than in 135 CE. Legions close around what remains.",
         ),
     };
     Some(Reckoning {
@@ -258,56 +255,49 @@ pub fn reckon(s: &GameState) -> Option<Reckoning> {
 pub const AFTERMATH: [(&str, &str); 8] = [
     (
         "Betar",
-        "Fell in the summer of 135 CE, by tradition on 9 Av. Shimon ben Kosiba died in its \
-         defence; the last rebels hid in the desert caves above the Dead Sea.",
+        "Fell in summer 135 CE (traditionally 9 Av); Shimon died there, and survivors fled to \
+         Dead Sea caves.",
     ),
     (
-        "The toll",
-        "Cassius Dio counts 50 forts and 985 villages razed and 580,000 killed in battle, more \
-         by hunger and disease. His figures may be swollen, but the Judean hill villages were \
-         largely abandoned.",
+        "Casualties",
+        "Cassius Dio claims 50 forts, 985 villages, and 580,000 dead - likely inflated, but the \
+         Judean hills were depopulated.",
     ),
     (
-        "The exile",
-        "Thousands were sold as slaves at the market by Abraham's tent near Hebron, or shipped \
-         to Egypt. Survivors fled abroad, and for eighteen centuries the weight of Jewish life \
-         lay in the diaspora, from Babylonia to Rome.",
+        "Exile",
+        "Captives flooded slave markets from Hebron to Egypt; Jewish life shifted to the diaspora \
+         for centuries.",
     ),
     (
         "Jerusalem",
-        "Rebuilt as the Roman colony Aelia Capitolina. Jews were barred from it on pain of \
-         death; by the 4th century they came once a year, on 9 Av, to mourn the Temple.",
+        "Rebuilt as Roman Aelia Capitolina, off-limits to Jews except once a year on 9 Av to \
+         mourn.",
     ),
     (
-        "The name",
-        "To smite the Jews, Rome struck their name from the land: the province of Judaea became \
-         Syria Palaestina, after the Philistines of old, Israel's enemies.",
+        "Renaming",
+        "Rome renamed Judaea to Syria Palaestina, erasing the Jewish name from the province.",
     ),
     (
-        "The decrees",
-        "Rabbinic tradition remembers bans on circumcision, Torah teaching and ordination, and \
-         martyrs: Akiva, Hanina ben Teradion. Antoninus Pius, Hadrian's heir, let Jews \
-         circumcise their sons again.",
+        "Decrees",
+        "Rabbinic sources record bans on Torah study and circumcision (later eased by Antoninus \
+         Pius) and the martyrdom of Rabbi Akiva.",
     ),
     (
-        "The Galilee",
-        "The sages gathered again at Usha, and the Galilee became the heart of Jewish life in \
-         the land. There, about 200 CE, Judah ha-Nasi set down the Mishnah.",
+        "Galilee",
+        "Surviving sages regrouped at Usha in the Galilee, where Judah ha-Nasi compiled the \
+         Mishnah around 200 CE.",
     ),
     (
         "His name",
-        "The rabbis called him Bar Koziba, son of the lie; Christians, Bar Kokhba, son of the \
-         star. His own letters, found in the desert caves in 1951-61, say Shimon ben Kosiba.",
+        "Rabbis called him Bar Koziba ('Son of the Lie'); Christians, Bar Kokhba ('Son of the \
+         Star'). His own cave letters read Shimon ben Kosiba.",
     ),
 ];
 
 /// The line that leads into what came after, from how this war ended.
 pub fn after(outcome: Outcome) -> &'static str {
     match outcome {
-        Outcome::Established => {
-            "Your Judea stands. History's did not: the revolt ended at Betar, the last great \
-             Jewish war against Rome."
-        }
-        _ => "The revolt ended at Betar, the last great Jewish war against Rome.",
+        Outcome::Established => "In history, the revolt fell at Betar in 135 CE.",
+        _ => "History's aftermath: the last Jewish-Roman war ended at Betar in 135 CE.",
     }
 }

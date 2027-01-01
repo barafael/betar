@@ -190,95 +190,86 @@ impl Pending {
         let at = self.at.name();
         match self.dilemma {
             Dilemma::Tekoa => format!(
-                "Men from Tekoa near {at} went home to repair their roofs instead of serving. \
-                 Your officers urge burning their houses to enforce the draft, as a surviving \
-                 letter of Bar Kokhba threatens."
+                "Tekoan recruits near {at} went home to mend roofs. Officers urge burning their \
+                 houses to enforce the draft - a real threat in Bar Kokhba's letters."
             ),
-            Dilemma::EinGediGrain => "Ein Gedi's storehouses are full, yet its commanders send no \
-                 grain - 'eating and drinking from the goods of Israel,' as Bar Kokhba's real \
-                 letter from Nahal Hever accused them."
+            Dilemma::EinGediGrain => "Ein Gedi's granaries are full, yet its commanders send \
+                 nothing - 'eating and drinking from Israel's goods,' as Bar Kokhba's Nahal \
+                 Hever letter accused them."
                 .into(),
-            Dilemma::FourSpecies => "Sukkot approaches. Even at war, Bar Kokhba sent runners to \
-                 Ein Gedi for palm branches, citrons, myrtle, and willow so the camp could keep \
-                 the festival."
+            Dilemma::FourSpecies => "Sukkot nears. Bar Kokhba sent runners to Ein Gedi for palm, \
+                 citron, myrtle, and willow so the camp could keep the festival."
                 .into(),
-            Dilemma::Star => "Rabbi Akiva hails Shimon ben Kosiba as Bar Kokhba ('Son of the \
-                 Star', Numbers 24:17), the Messiah. Rabbi Yohanan ben Torta scoffs: 'Grass will \
-                 grow from your cheeks before the son of David comes.'"
+            Dilemma::Star => "Rabbi Akiva hails Shimon as Bar Kokhba ('Son of the Star', Num. \
+                 24:17), the Messiah. Rabbi Yohanan ben Torta scoffs: 'Grass will grow from your \
+                 cheeks first.'"
                 .into(),
             Dilemma::Deserter => format!(
-                "A soldier of Legio X Fretensis slips out of {at}, offering weapons and camp \
-                 intelligence. He could be a Roman spy."
+                "A Legio X Fretensis deserter slips out of {at} with weapons and camp intel. He \
+                 may be a spy."
             ),
             Dilemma::Refugees => format!(
-                "Families from razed villages arrive at {at} carrying house keys and land deeds \
-                 (like Babatha's archive later found in Nahal Hever), asking for shelter and food."
+                "Families from razed villages reach {at} with house keys and deeds (like \
+                 Babatha's Nahal Hever archive), begging for food and shelter."
             ),
-            Dilemma::Overstrike => "Hadrian's silver denarii circulate in the Shephelah. Every \
-                 Bar Kokhba silver coin was overstruck on Roman currency with the Temple facade \
-                 and 'For the Freedom of Jerusalem'."
+            Dilemma::Overstrike => "Hadrian's denarii circulate in the Shephelah. Rebels \
+                 overstruck Roman silver with the Temple facade and 'For the Freedom of \
+                 Jerusalem.'"
                 .into(),
             Dilemma::Harvest => format!(
-                "Barley is ripe in {at}. Villagers cannot bring it in before Roman patrols sweep \
-                 the fields."
+                "Barley is ripe in {at}. Villagers cannot reap it before Roman patrols arrive."
             ),
             Dilemma::StaleAir => format!(
-                "Oil lamps gutter in the cramped chalk tunnels under {at}. New air shafts will \
-                 clear the air, though Roman scouts may spot them."
+                "Lamps gutter in the chalk tunnels under {at}. New air shafts clear the air, but \
+                 scouts may spot them."
             ),
-            Dilemma::FlawedBlades => "Before the revolt, Judean smiths deliberately forged Roman \
-                 weapon quotas badly so inspectors would reject and leave them behind (Cassius \
-                 Dio). A cache is ready."
+            Dilemma::FlawedBlades => "Judean smiths forged Roman weapon quotas badly so \
+                 inspectors would reject and leave them behind (Cassius Dio). A cache waits."
                 .into(),
             Dilemma::Hilltops => format!(
-                "Fighters at {at} can wall the hilltops and link them with underground passages \
-                 - a hallmark of the revolt - though building draws notice."
+                "Bands at {at} can wall the hilltops and link them with tunnels - a hallmark of \
+                 the revolt - though building draws notice."
             ),
-            Dilemma::Diaspora => "Envoys from Egypt and Cyprus bring silver. Their communities \
-                 were devastated in the Kitos War (115-117 CE), yet supporters still send funds."
+            Dilemma::Diaspora => "Envoys from Egypt and Cyprus bring silver - survivors of the \
+                 Kitos War (115-117 CE) still backing Judea."
                 .into(),
             Dilemma::Informers => {
-                format!(
-                    "Severus pays heavily for intelligence. Someone in the villages near {at} is \
-                     informing on your tunnels."
-                )
+                format!("Severus pays for intel. Someone near {at} is informing on your tunnels.")
             }
             Dilemma::Gentiles => format!(
-                "Non-Jewish volunteers arrive at {at} looking for Roman plunder (Cassius Dio \
-                 notes many outsiders joined the revolt). They want silver up front."
+                "Non-Jewish fighters arrive at {at} for plunder (Dio notes many outsiders \
+                 joined). They want silver up front."
             ),
             Dilemma::Prisoners => {
-                format!("Fighters at {at} hold captured legionaries. Their comrades offer ransom.")
+                format!("Fighters at {at} hold captured legionaries. Rome offers ransom.")
             }
             Dilemma::TekoaInforms => format!(
-                "Tekoans whose houses you burned have gone to the Roman camp. They know the hill \
-                 tracks around {at}."
+                "Tekoans whose houses you burned went to the Roman camp. They know the tracks \
+                 around {at}."
             ),
-            Dilemma::TekoaReturns => format!(
-                "Their roofs repaired, the men of Tekoa return to {at}, bringing their brothers."
-            ),
-            Dilemma::StarFalters => "Rome has heard of a Jewish messiah, and Severus focuses on \
-                 Betar. Villagers begin to doubt; later rabbinic texts would call Shimon 'Bar \
-                 Koziba', Son of the Lie."
+            Dilemma::TekoaReturns => {
+                format!("Roofs mended, the Tekoans return to {at} with their brothers.")
+            }
+            Dilemma::StarFalters => "Rome hears of a messiah and targets Betar. Villagers doubt \
+                 - later rabbis called Shimon Bar Koziba ('Son of the Lie')."
                 .into(),
             Dilemma::CaveFamilies => format!(
-                "The families you sheltered hold out in cliff caves near {at}. Their young men \
-                 ask for weapons to fight."
+                "Sheltered families hold out in cliff caves near {at}. Their sons ask for \
+                 weapons."
             ),
             Dilemma::RefugeesCaught => format!(
-                "A Roman patrol captured the families you turned away. Under interrogation, they \
-                 revealed the hideouts at {at}."
+                "Romans caught the families you turned away. Under interrogation, they revealed \
+                 {at}'s hideouts."
             ),
-            Dilemma::StrangersPay => format!(
-                "The foreign mercenaries at {at} demand their promised share of plunder now."
-            ),
-            Dilemma::EinGediCommanders => "Yehonatan and Masabala, Bar Kokhba's historical \
-                 commanders at Ein Gedi, reply that they have sent all they can. Their men \
-                 resent your threats."
+            Dilemma::StrangersPay => {
+                format!("Mercenaries at {at} demand their share of plunder now.")
+            }
+            Dilemma::EinGediCommanders => "Yehonatan and Masabala, Ein Gedi's historical \
+                 commanders, say they sent all they can. Their men resent your threats."
                 .into(),
             Dilemma::Akiva => format!(
-                "Romans arrest Rabbi Akiva for teaching Torah in public under Hadrian's ban and \
-                 hold him in Caesarea. Fighters at {at} could raid the prison, at heavy cost."
+                "Romans arrest Rabbi Akiva for teaching Torah under Hadrian's ban and hold him \
+                 at Caesarea. Bands at {at} could raid the prison."
             ),
         }
     }
