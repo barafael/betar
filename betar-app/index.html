@@ -6,27 +6,145 @@
   <title>Betar: The Bar Kokhba Revolt</title>
   <link data-trunk rel="rust" data-bin="betar" data-cargo-profile="web" data-wasm-opt="z"
     data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue" />
+  <link data-trunk rel="copy-file" href="../assets/fonts/DavidLibre-Regular.ttf" />
+  <link rel="preload" href="DavidLibre-Regular.ttf" as="font" type="font/ttf" crossorigin />
   <style>
+    /* The game's own face, so the page and the game speak alike. */
+    @font-face {
+      font-family: "David Libre"; src: url("DavidLibre-Regular.ttf") format("truetype");
+    }
     html, body { margin: 0; height: 100%; overflow: hidden; background: #e9dcc0; }
     canvas#betar {
       position: relative; z-index: 1; display: block; width: 100%; height: 100%; outline: none;
     }
-    /* Behind the canvas: the game's first frame covers it. */
+    /* Over the canvas until the water has run out, then it fades. */
     #loading {
-      position: fixed; inset: 0; z-index: 0; display: flex; align-items: center;
-      justify-content: center; font: 22px Georgia, serif; color: #4a3b28; pointer-events: none;
+      position: fixed; inset: 0; z-index: 2; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 14px; background: #e9dcc0;
+      font: 24px "David Libre", Georgia, serif; color: #3a281a; pointer-events: none;
+      transition: opacity 0.5s ease;
     }
+    #loading.gone { opacity: 0; }
+    #loading svg { width: 150px; height: auto; overflow: visible; }
+    #loading .note { font-size: 15px; color: #7a6650; }
+    /* Drops from the spout into the basin, while there is water to give. */
+    .drop { animation: fall 0.9s cubic-bezier(0.5, 0, 1, 1) infinite; opacity: 0; }
+    .drop:nth-of-type(2) { animation-delay: 0.3s; }
+    .drop:nth-of-type(3) { animation-delay: 0.6s; }
+    @keyframes fall {
+      0% { transform: translateY(0); opacity: 0.9; }
+      85% { opacity: 0.9; }
+      100% { transform: translateY(30px); opacity: 0; }
+    }
+    #loading.empty .drop { animation: none; opacity: 0; }
+    @media (prefers-reduced-motion: reduce) { .drop { animation: none; } }
   </style>
+  <script>
+    // The water clock measures the download of the game, and runs dry when
+    // the game starts. The download is counted as it arrives; the server may
+    // send it compressed, in which case its size is a guess at a third.
+    (() => {
+      const clock = { got: 0, total: 0, done: 0, began: performance.now(), started: 0 };
+      window.betarClock = clock;
+      const fetchFirst = window.fetch.bind(window);
+      window.fetch = async (...args) => {
+        const res = await fetchFirst(...args);
+        const url = String(args[0] && args[0].url ? args[0].url : args[0]);
+        if (!url.includes(".wasm") || !res.body) return res;
+        const length = Number(res.headers.get("content-length")) || 0;
+        const packed = !!res.headers.get("content-encoding");
+        clock.total = length ? (packed ? length * 3 : length) : 32e6;
+        const reader = res.body.getReader();
+        const body = new ReadableStream({
+          async pull(c) {
+            const { done, value } = await reader.read();
+            if (done) { clock.done = performance.now(); c.close(); return; }
+            clock.got += value.byteLength;
+            c.enqueue(value);
+          },
+        });
+        return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+      };
+    })();
+  </script>
 </head>
 <body>
-  <div id="loading">Judea, 132 CE. Loading...</div>
+  <div id="loading">
+    <svg viewBox="0 0 200 250" aria-label="A water clock running">
+      <defs>
+        <!-- The inside of the vessel and of the basin, where water can be. -->
+        <clipPath id="inside"><path d="M48 38 C30 62 28 112 52 146 C64 162 80 168 100 168 C120 168 136 162 148 146 C172 112 170 62 152 38 Z"/></clipPath>
+        <clipPath id="below"><path d="M58 222 C64 238 82 244 100 244 C118 244 136 238 142 222 Z"/></clipPath>
+      </defs>
+      <!-- Water above, then in the basin. -->
+      <rect id="high" clip-path="url(#inside)" x="20" y="40" width="160" height="140" fill="#5d8590" opacity="0.85"/>
+      <rect id="low" clip-path="url(#below)" x="50" y="244" width="100" height="30" fill="#5d8590" opacity="0.85"/>
+      <!-- The vessel: fired clay, a dark band, two handles, a rim. -->
+      <path d="M48 38 C30 62 28 112 52 146 C64 162 80 168 100 168 C120 168 136 162 148 146 C172 112 170 62 152 38"
+            fill="none" stroke="#9c5532" stroke-width="7" stroke-linejoin="round"/>
+      <path d="M36 70 C24 66 18 80 30 90 M164 70 C176 66 182 80 170 90" fill="none" stroke="#9c5532" stroke-width="5" stroke-linecap="round"/>
+      <path d="M40 34 H160" stroke="#3a2418" stroke-width="7" stroke-linecap="round"/>
+      <path d="M37 96 C60 104 140 104 163 96" fill="none" stroke="#3a2418" stroke-width="3" opacity="0.75"/>
+      <path d="M40 112 C62 120 138 120 160 112" fill="none" stroke="#3a2418" stroke-width="1.5" opacity="0.6"/>
+      <!-- The bronze spout, and the foot. -->
+      <rect x="96" y="168" width="8" height="18" rx="2" fill="#7b6a3a"/>
+      <!-- Drops. -->
+      <g fill="#5d8590">
+        <circle class="drop" cx="100" cy="190" r="2.6"/>
+        <circle class="drop" cx="100" cy="190" r="2.6"/>
+        <circle class="drop" cx="100" cy="190" r="2.6"/>
+      </g>
+      <!-- The basin beneath. -->
+      <path d="M52 220 C58 240 80 248 100 248 C120 248 142 240 148 220 Z" fill="none" stroke="#9c5532" stroke-width="5" stroke-linejoin="round"/>
+      <path d="M48 220 H152" stroke="#3a2418" stroke-width="5" stroke-linecap="round"/>
+    </svg>
+    <div>Judea, 132 CE</div>
+    <div class="note">The water runs.</div>
+  </div>
   <canvas id="betar" tabindex="0"></canvas>
   <script>
-    // Once the game runs, the loading line goes and the game takes the keyboard.
-    addEventListener("TrunkApplicationStarted", () => {
-      document.getElementById("loading")?.remove();
-      document.getElementById("betar").focus();
-    });
+    // The water falls with the download, then creeps on while the game
+    // readies itself; once the game runs it drains the rest, and the clock
+    // fades to show the war.
+    (() => {
+      const clock = window.betarClock;
+      const loading = document.getElementById("loading");
+      const high = document.getElementById("high");
+      const low = document.getElementById("low");
+      let shown = 0;
+      const frame = (now) => {
+        const t = (now - clock.began) / 1000;
+        let goal;
+        if (clock.started) {
+          goal = 1;
+        } else {
+          const fetched = clock.total ? Math.min(1, clock.got / clock.total) : 0;
+          goal = fetched * 0.85;
+          if (clock.done) goal = 0.85 + 0.12 * (1 - Math.exp(-(now - clock.done) / 6000));
+          // If the download goes unseen (cached, say), time alone moves it.
+          goal = Math.max(goal, 0.9 * (1 - Math.exp(-t / 25)));
+        }
+        shown += (goal - shown) * (clock.started ? 0.12 : 0.06);
+        if (clock.started && goal - shown < 0.004) shown = 1;
+        // Water level: the vessel holds from y 40 to 168; the basin fills by 22.
+        const top = 40 + 128 * shown;
+        high.setAttribute("y", top.toFixed(2));
+        high.setAttribute("height", Math.max(0, 168 - top).toFixed(2));
+        low.setAttribute("y", (244 - 22 * shown).toFixed(2));
+        if (shown >= 1) {
+          loading.classList.add("empty", "gone");
+          setTimeout(() => loading.remove(), 600);
+          return;
+        }
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+      // Once the game runs, the clock runs dry and the game takes the keyboard.
+      addEventListener("TrunkApplicationStarted", () => {
+        clock.started = performance.now();
+        document.getElementById("betar").focus();
+      });
+    })();
   </script>
 </body>
 </html>

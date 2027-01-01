@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 250" width="400" height="500">
+  <!-- The water clock for the native loading screen: paper everywhere but
+       inside the vessel and the basin, where the water drawn beneath shows. -->
+  <path fill="#e9dcc0" fill-rule="evenodd" d="M0 0 H200 V250 H0 Z
+    M48 38 C30 62 28 112 52 146 C64 162 80 168 100 168 C120 168 136 162 148 146 C172 112 170 62 152 38 Z
+    M58 222 C64 238 82 244 100 244 C118 244 136 238 142 222 Z"/>
+  <path d="M48 38 C30 62 28 112 52 146 C64 162 80 168 100 168 C120 168 136 162 148 146 C172 112 170 62 152 38"
+        fill="none" stroke="#9c5532" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M36 70 C24 66 18 80 30 90 M164 70 C176 66 182 80 170 90" fill="none" stroke="#9c5532" stroke-width="5" stroke-linecap="round"/>
+  <path d="M40 34 H160" stroke="#3a2418" stroke-width="7" stroke-linecap="round"/>
+  <path d="M37 96 C60 104 140 104 163 96" fill="none" stroke="#3a2418" stroke-width="3" opacity="0.75"/>
+  <path d="M40 112 C62 120 138 120 160 112" fill="none" stroke="#3a2418" stroke-width="1.5" opacity="0.6"/>
+  <rect x="96" y="168" width="8" height="18" rx="2" fill="#7b6a3a"/>
+  <path d="M52 220 C58 240 80 248 100 248 C120 248 142 240 148 220 Z" fill="none" stroke="#9c5532" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M48 220 H152" stroke="#3a2418" stroke-width="5" stroke-linecap="round"/>
+</svg>

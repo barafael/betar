@@ -4,6 +4,7 @@ mod air;
 mod bar;
 mod buildings;
 mod camera;
+mod clock;
 mod dev;
 mod dialogs;
 mod film;
@@ -72,6 +73,7 @@ fn main() {
         ))
         .add_plugins((
             labels::LabelsPlugin,
+            clock::ClockPlugin,
             hud::HudPlugin,
             bar::BarPlugin,
             dialogs::DialogsPlugin,
