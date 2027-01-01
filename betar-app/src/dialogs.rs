@@ -50,6 +50,8 @@ struct Press {
     can: bool,
     /// Plain text, not bold, and faded: the button that sets a choice aside.
     quiet: bool,
+    /// What pressing it does, written small inside the button.
+    note: Option<(String, Color)>,
 }
 
 impl Press {
@@ -60,6 +62,7 @@ impl Press {
             act,
             tip: None,
             can: true,
+            note: None,
             quiet: false,
         }
     }
@@ -236,20 +239,20 @@ fn blocks(session: &Session, screen: &Screen, filming: bool) -> Vec<Block> {
         ];
         for (k, c) in p.choices().iter().enumerate() {
             let can = p.affordable(s, c);
+            let what = dilemma::describe(&c.deltas);
             b.push(Choice(Press {
                 can,
+                note: Some(if can {
+                    (what, FADED)
+                } else {
+                    (format!("{what} (cannot afford)"), EDGE)
+                }),
                 ..Press::new(
                     format!("{}   {}", k + 1, c.label),
                     19.0,
                     Act::Answer(k as u8),
                 )
             }));
-            let what = dilemma::describe(&c.deltas);
-            b.push(if can {
-                Small(what, INK)
-            } else {
-                Small(format!("{what} (cannot afford)"), EDGE)
-            });
         }
         b.push(Wide(Press {
             quiet: true,
@@ -300,6 +303,7 @@ fn spawn(mut commands: Commands) {
             },
             BackgroundColor(PAPER),
             BorderColor::all(EDGE),
+            hud::Grain,
         ));
 }
 
@@ -317,6 +321,13 @@ fn build(
         return;
     }
     let (entity, mut node) = sheet.into_inner();
+    // A new dialog, not the same one changed, rises a little into place.
+    let was = shown.as_ref().and_then(|b| b.first().cloned());
+    if !now.is_empty() && was.as_ref() != now.first() {
+        commands
+            .entity(entity)
+            .insert(hud::Arrive::new(Vec2::new(0.0, 14.0), 0.97));
+    }
     node.display = if now.is_empty() {
         Display::None
     } else {
@@ -342,12 +353,16 @@ fn text(fonts: &Fonts, s: &str, bold: bool, size: f32, c: Color) -> impl Bundle 
     )
 }
 
-/// Text that fills the width of the dialog, so that it wraps there.
+/// Text that fills the width of the dialog, so that it wraps there. The
+/// width is given in pixels, a hair under the room there is: as a share of
+/// its box, at the web's fractional zoom, the text was measured at one width
+/// and laid out at a slightly smaller one, and a last word wrapped onto a
+/// line no one had made room for.
 fn full(fonts: &Fonts, s: &str, bold: bool, size: f32, c: Color) -> impl Bundle {
     (
         text(fonts, s, bold, size, c),
         Node {
-            width: Val::Percent(100.0),
+            width: Val::Px(578.0),
             ..default()
         },
     )
@@ -482,7 +497,20 @@ fn spawn_press<'a>(
         ));
         b
     };
-    b.with_child(text(fonts, &press.text, bold, press.size, color));
+    b.with_children(|f| match &press.note {
+        Some((note, c)) => hud::noted(
+            f,
+            fonts,
+            &press.text,
+            bold,
+            press.size,
+            color,
+            note,
+            *c,
+            380.0,
+        ),
+        None => hud::face(f, fonts, &press.text, bold, press.size, color),
+    });
     if let Some(tip) = press.tip {
         b.insert(Tip(tip.into()));
     }

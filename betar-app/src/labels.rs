@@ -17,7 +17,16 @@ pub struct LabelsPlugin;
 impl Plugin for LabelsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn_places)
-            .add_systems(Update, (spawn_columns, write, place).chain());
+            .add_systems(Update, (spawn_columns, write).chain())
+            // Once the camera and the columns have moved this frame, and before
+            // layout: placed any earlier, labels trail the world by a frame and
+            // swim as it moves.
+            .add_systems(
+                PostUpdate,
+                place
+                    .after(bevy::transform::TransformSystems::Propagate)
+                    .before(bevy::ui::UiSystems::Layout),
+            );
     }
 }
 
@@ -61,6 +70,8 @@ fn spawn_places(mut commands: Commands, fonts: Res<Fonts>) {
                 },
                 BackgroundColor(ui::PAPER),
                 BorderColor::all(ui::PAPER),
+                crate::hud::Grain,
+                crate::hud::Pointy,
             ))
             .with_children(|p| {
                 p.spawn((
@@ -167,6 +178,7 @@ fn write(
         &mut BackgroundColor,
         &mut BorderColor,
         &mut Node,
+        &Hovered,
     )>,
     columns: Query<(&ColumnLabel, &Children, &Hovered)>,
     views: Query<&ColumnView>,
@@ -184,15 +196,17 @@ fn write(
     >,
 ) {
     let s = session.state();
-    for (label, children, mut fill, mut border, mut node) in &mut places {
+    for (label, children, mut fill, mut border, mut node, hovered) in &mut places {
         let reg = s.region(label.0);
         let (_, c) = ui::holder_look(reg.holder());
         let selected = screen.selected == Some(label.0);
-        fill.set_if_neq(BackgroundColor(ui::PAPER.with_alpha(if selected {
-            1.0
+        // Under the pointer the label brightens: it can be clicked.
+        let paper = if hovered.get() {
+            ui::PAPER.mix(&Color::WHITE, 0.45)
         } else {
-            0.88
-        })));
+            ui::PAPER.with_alpha(if selected { 1.0 } else { 0.88 })
+        };
+        fill.set_if_neq(BackgroundColor(paper));
         border.set_if_neq(BorderColor::all(c));
         let width = Val::Px(if selected { 3.0 } else { 1.5 });
         if node.border.top != width {
@@ -287,6 +301,8 @@ fn place(
 ) {
     let (camera, tf) = *cam;
     let k = scale.0.max(0.01);
+    // Device pixels per interface pixel: labels land on whole device pixels.
+    let device = k * window.scale_factor();
     let screen = Rect::from_corners(Vec2::ZERO, Vec2::new(window.width(), window.height()) / k)
         .inflate(-4.0);
     let spot = |p: Vec3| Some(camera.world_to_viewport(tf, p).ok()? / k);
@@ -331,14 +347,17 @@ fn place(
         };
         vis.set_if_neq(want);
         if let Some(c) = corner {
-            let (left, top) = (Val::Px(c.x.round()), Val::Px(c.y.round()));
+            let c = (c * device).round() / device;
+            let (left, top) = (Val::Px(c.x), Val::Px(c.y));
             if node.left != left || node.top != top {
                 node.left = left;
                 node.top = top;
             }
         }
     };
-    let size = |n: &ComputedNode| n.size * n.inverse_scale_factor;
+    // Unrounded: the rounded size depends on where the label lies, which
+    // depends on its size, and the two would chase each other a pixel.
+    let size = |n: &ComputedNode| n.unrounded_size * n.inverse_scale_factor;
     let mut placed = vec![];
     let mut order: Vec<_> = places.iter_mut().collect();
     order.sort_by_key(|(l, ..)| l.0.idx());

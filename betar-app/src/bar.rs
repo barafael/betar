@@ -43,6 +43,7 @@ fn spawn(mut commands: Commands) {
         },
         BackgroundColor(PAPER.with_alpha(0.96)),
         BorderColor::all(ui::EDGE),
+        hud::Grain,
     ));
     commands.spawn((
         End,
@@ -300,6 +301,7 @@ fn end(
                 },
                 BackgroundColor(PAPER.with_alpha(0.96)),
                 BorderColor::all(ui::EDGE),
+                hud::Grain,
                 children![text(&fonts, "Roman turn...", true, 20.0, ROMAN)],
             ));
         }

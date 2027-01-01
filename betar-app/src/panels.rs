@@ -209,15 +209,21 @@ fn press<'a>(
     bold: bool,
     size: f32,
     ask: Option<Ask>,
+    note: Option<(&str, Color)>,
 ) -> EntityCommands<'a> {
     let padding = UiRect::axes(Val::Px(6.0), Val::Px(3.0));
     let mut b = p.spawn(hud::button(Lit::plain(), padding));
+    let face = |f: &mut ChildSpawnerCommands, color: Color| match note {
+        Some((note, c)) => hud::noted(f, fonts, title, bold, size, color, note, c, 285.0),
+        None => hud::face(f, fonts, title, bold, size, color),
+    };
     match ask {
         Some(ask) => {
-            b.with_child((text(fonts, title, bold, size, INK), TextLayout::no_wrap()))
-                .observe(move |_: On<PointerClick>, mut asked: ResMut<Asked>| {
+            b.with_children(|f| face(f, INK)).observe(
+                move |_: On<PointerClick>, mut asked: ResMut<Asked>| {
                     asked.0 = Some(ask);
-                });
+                },
+            );
         }
         None => {
             b.remove::<Lit>()
@@ -225,7 +231,7 @@ fn press<'a>(
                     BackgroundColor(hud::BUTTON.with_alpha(0.45)),
                     BorderColor::all(EDGE.with_alpha(0.5)),
                 ))
-                .with_child(text(fonts, title, bold, size, EDGE));
+                .with_children(|f| face(f, EDGE));
         }
     }
     b
@@ -282,7 +288,7 @@ enum Block {
         tip: Option<String>,
     },
     Postures(Posture),
-    Command(String, Option<Order>),
+    Command(String, Option<Order>, String, Color),
     Trap(String, Order, String, Color),
     March(String, [(String, Order); 2]),
 }
@@ -407,14 +413,8 @@ fn blocks(s: &GameState, r: RegionId, intents: &[Intent]) -> Vec<Block> {
     for (n, order) in Order::SIMPLE.into_iter().enumerate() {
         let title = format!("{}   {}", n + 1, order.name());
         match preview(s, r, order) {
-            Ok(said) => {
-                b.push(Command(title, Some(order)));
-                b.push(say(said, 14.0, INK));
-            }
-            Err(e) => {
-                b.push(Command(title, None));
-                b.push(say(e.to_string(), 14.0, EDGE));
-            }
+            Ok(said) => b.push(Command(title, Some(order), said, FADED)),
+            Err(e) => b.push(Command(title, None, e.to_string(), EDGE)),
         }
     }
     if r.neighbors()
@@ -478,13 +478,20 @@ fn region(
     session: Res<Session>,
     screen: Res<Screen>,
     film: Option<Res<Film>>,
-    mut sheet: Single<&mut Node, With<RegionSheet>>,
+    sheet: Single<(Entity, &mut Node), With<RegionSheet>>,
     body: Single<Entity, With<RegionBody>>,
     mut shown: Local<Option<(Option<RegionId>, Vec<Block>)>>,
 ) {
     // The film gives its own orders.
     let r = screen.selected.filter(|_| film.is_none());
-    shows(&mut sheet, r.is_some());
+    let (entity, mut node) = sheet.into_inner();
+    shows(&mut node, r.is_some());
+    // Another place: its panel slides in a little from the right.
+    if r.is_some() && shown.as_ref().map(|(was, _)| *was) != Some(r) {
+        commands
+            .entity(entity)
+            .insert(hud::Arrive::new(Vec2::new(18.0, 0.0), 1.0));
+    }
     let now = match r {
         Some(r) => blocks(session.state(), r, session.forecast()),
         None => vec![],
@@ -596,32 +603,21 @@ fn spawn_block(p: &mut ChildSpawnerCommands, fonts: &Fonts, block: &Block) {
                 }
             });
         }
-        Block::Command(title, order) => {
-            press(p, fonts, title, false, 17.0, order.map(Ask::Order))
+        Block::Command(title, order, said, color) => {
+            let note = Some((said.as_str(), *color));
+            press(p, fonts, title, false, 17.0, order.map(Ask::Order), note)
                 .entry::<Node>()
                 .and_modify(|mut n| {
-                    n.height = Val::Px(28.0);
-                    n.margin = UiRect::top(Val::Px(3.0));
+                    n.margin = UiRect::top(Val::Px(4.0));
                 });
         }
         Block::Trap(title, order, said, color) => {
-            p.spawn(Node {
-                width: Val::Percent(100.0),
-                column_gap: Val::Px(8.0),
-                align_items: AlignItems::Center,
-                margin: UiRect::top(Val::Px(3.0)),
-                ..default()
-            })
-            .with_children(|row| {
-                press(row, fonts, title, false, 17.0, Some(Ask::Order(*order)))
-                    .entry::<Node>()
-                    .and_modify(|mut n| {
-                        n.width = Val::Px(132.0);
-                        n.height = Val::Px(28.0);
-                        n.flex_shrink = 0.0;
-                    });
-                row.spawn(rest(fonts, said, 14.0, *color, 170.0));
-            });
+            let note = Some((said.as_str(), *color));
+            press(p, fonts, title, false, 17.0, Some(Ask::Order(*order)), note)
+                .entry::<Node>()
+                .and_modify(|mut n| {
+                    n.margin = UiRect::top(Val::Px(4.0));
+                });
         }
         Block::March(title, goes) => {
             p.spawn(Node {
@@ -635,19 +631,27 @@ fn spawn_block(p: &mut ChildSpawnerCommands, fonts: &Fonts, block: &Block) {
                     text(fonts, title, false, 17.0, INK),
                     TextLayout::no_wrap().with_justify(Justify::Center),
                     Node {
-                        width: Val::Px(132.0),
+                        width: Val::Px(154.0),
                         flex_shrink: 0.0,
                         ..default()
                     },
                 ));
                 for (what, order) in goes {
-                    press(row, fonts, what, false, 17.0, Some(Ask::Order(*order)))
-                        .entry::<Node>()
-                        .and_modify(|mut n| {
-                            n.height = Val::Px(28.0);
-                            n.flex_grow = 1.0;
-                            n.flex_basis = Val::Px(0.0);
-                        });
+                    press(
+                        row,
+                        fonts,
+                        what,
+                        false,
+                        17.0,
+                        Some(Ask::Order(*order)),
+                        None,
+                    )
+                    .entry::<Node>()
+                    .and_modify(|mut n| {
+                        n.height = Val::Px(28.0);
+                        n.flex_grow = 1.0;
+                        n.flex_basis = Val::Px(0.0);
+                    });
                 }
             });
         }
@@ -671,13 +675,18 @@ fn strip(
             .map(|(at, order)| format!("{}: {}", at.name(), order.name()))
             .collect()
     };
+    let before = shown.as_ref().map_or(0, Vec::len);
     refill(&mut commands, *part, &mut shown, now, |p, orders| {
-        for said in orders {
-            p.spawn((
+        for (k, said) in orders.iter().enumerate() {
+            let mut chip = p.spawn((
                 hud::paper(UiRect::axes(Val::Px(9.0), Val::Px(3.0))),
                 Pickable::IGNORE,
-            ))
-            .with_child((text(&fonts, said, false, 14.0, INK), Pickable::IGNORE));
+            ));
+            chip.with_child((text(&fonts, said, false, 14.0, INK), Pickable::IGNORE));
+            // The order just given drops into its place.
+            if k >= before {
+                chip.insert(hud::Arrive::new(Vec2::new(0.0, -8.0), 0.92));
+            }
         }
     });
 }
@@ -697,16 +706,22 @@ fn caption(
     mut commands: Commands,
     fonts: Res<Fonts>,
     film: Option<Res<Film>>,
-    mut sheet: Single<&mut Node, With<FilmSheet>>,
+    sheet: Single<(Entity, &mut Node), With<FilmSheet>>,
     buttons: Single<Entity, With<FilmButtons>>,
     body: Single<Entity, With<FilmBody>>,
     mut shown: Local<(Option<(bool, bool)>, Option<Caption>)>,
 ) {
-    shows(&mut sheet, film.is_some());
+    let (entity, mut node) = sheet.into_inner();
+    shows(&mut node, film.is_some());
     let Some(film) = film else {
         *shown = default();
         return;
     };
+    if shown.0.is_none() {
+        commands
+            .entity(entity)
+            .insert(hud::Arrive::new(Vec2::new(-18.0, 0.0), 1.0));
+    }
     let now = Caption {
         over: film.over(),
         paused: film.paused,
@@ -729,7 +744,7 @@ fn caption(
                     ..default()
                 })
                 .with_children(|col| {
-                    press(col, &fonts, title, true, 16.0, Some(ask));
+                    press(col, &fonts, title, true, 16.0, Some(ask), None);
                     if !key.is_empty() {
                         col.spawn((
                             text(&fonts, key, false, 12.0, FADED),
