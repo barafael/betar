@@ -342,10 +342,10 @@ pub fn play(beats: &[Beat]) -> (GameState, Vec<(usize, RuleError)>) {
         if s.outcome.is_some() {
             break;
         }
-        if let Some(e) = b.effect(|| dice.rolls()) {
-            if let Err(err) = apply_effect(&mut s, &e) {
-                failed.push((i, err));
-            }
+        if let Some(e) = b.effect(|| dice.rolls())
+            && let Err(err) = apply_effect(&mut s, &e)
+        {
+            failed.push((i, err));
         }
         if *b == End && s.outcome.is_none() {
             rome::finish_phase(&mut s);

@@ -8,7 +8,7 @@ use crate::film::Film;
 use crate::hud::{self, Fonts, Lit, Panel, Tip};
 use crate::session::{self, NewGame, Screen, Session};
 use crate::ui::{EDGE, FADED, INK, JUDEAN, PAPER, ROMAN};
-use betar_rules::reckoning::{Reckoning, Verdict, reckon};
+use betar_rules::reckoning::{AFTERMATH, Reckoning, Verdict, after, reckon};
 use betar_rules::{
     Goal, MINT_COST, MONTHS, ORDERS, Outcome, SEVERUS, SEVERUS_STRENGTH, STORMABLE, TARGET, dilemma,
 };
@@ -28,6 +28,8 @@ impl Plugin for DialogsPlugin {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Act {
     Again,
+    /// To the page of what came after the war, or back from it.
+    After(bool),
     Begin,
     Puzzle,
     Film,
@@ -78,6 +80,8 @@ enum Block {
     Small(String, Color),
     Rule,
     Measures(Vec<Row>),
+    /// What came after the war in history: headings and what is told.
+    Annals(&'static [(&'static str, &'static str)]),
     /// One button the width of the dialog.
     Wide(Press),
     /// Buttons side by side, sharing the width.
@@ -121,6 +125,22 @@ fn blocks(session: &Session, screen: &Screen, filming: bool) -> Vec<Block> {
     let text = |t: &str| Text(t.into(), INK);
     if let Some(outcome) = s.outcome.filter(|_| !filming) {
         let reckoning = reckon(s);
+        if reckoning.is_some() && screen.aftermath {
+            return vec![
+                Title("After Betar".into()),
+                text(after(outcome)),
+                Rule,
+                Annals(&AFTERMATH),
+                Rule,
+                Row(vec![
+                    Press {
+                        quiet: true,
+                        ..Press::new("Back to the war   (Esc)", 17.0, Act::After(false))
+                    },
+                    Press::new("Play again   (Enter)", 17.0, Act::Again),
+                ]),
+            ];
+        }
         let (title, said) = match (&reckoning, outcome) {
             (Some(r), _) => (r.title, r.text),
             (None, Outcome::Seized { clean: true }) => (
@@ -148,7 +168,17 @@ fn blocks(session: &Session, screen: &Screen, filming: bool) -> Vec<Block> {
             "Roman losses: {}   |   Rebel losses: {}",
             s.roman_losses, s.rebel_losses
         )));
-        b.push(Wide(Press::new("Play again   (Enter)", 20.0, Act::Again)));
+        if reckoning.is_some() {
+            b.push(Row(vec![
+                Press {
+                    tip: Some("What history records after the fall of Betar."),
+                    ..Press::new("What came after   (A)", 19.0, Act::After(true))
+                },
+                Press::new("Play again   (Enter)", 19.0, Act::Again),
+            ]));
+        } else {
+            b.push(Wide(Press::new("Play again   (Enter)", 20.0, Act::Again)));
+        }
         b
     } else if screen.show_help && s.goal != Goal::War {
         vec![
@@ -405,6 +435,43 @@ fn spawn_block(p: &mut ChildSpawnerCommands, fonts: &Fonts, block: &Block) {
                 }
             });
         }
+        Block::Annals(told) => {
+            p.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(7.0),
+                ..default()
+            })
+            .with_children(|t| {
+                for (name, said) in told.iter() {
+                    t.spawn(Node {
+                        column_gap: Val::Px(16.0),
+                        align_items: AlignItems::FlexStart,
+                        ..default()
+                    })
+                    .with_children(|r| {
+                        r.spawn((
+                            Text::new(*name),
+                            fonts.text(true, 16.0),
+                            TextColor(INK),
+                            Node {
+                                width: Val::Px(110.0),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                        ));
+                        r.spawn((
+                            Text::new(*said),
+                            fonts.text(false, 14.0),
+                            TextColor(INK),
+                            Node {
+                                width: Val::Px(450.0),
+                                ..default()
+                            },
+                        ));
+                    });
+                }
+            });
+        }
         Block::Wide(press) => {
             let mut b = spawn_press(p, fonts, press);
             b.entry::<Node>().and_modify(|mut n| {
@@ -539,6 +606,7 @@ fn act(
             session::start(&mut session, &mut screen, &mut new_game, next);
             screen.show_help = false;
         }
+        Act::After(to) => screen.aftermath = to,
         Act::Begin => screen.show_help = false,
         Act::Puzzle => {
             session::start(

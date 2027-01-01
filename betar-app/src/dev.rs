@@ -2,6 +2,7 @@
 //!
 //!     betar --shot out.png [--cam x,z,dist,yaw,pitch] [--select Betar]
 //!           [--months 3] [--help-open] [--wait seconds] [--trap] [--dilemma]
+//!           [--after]
 //!
 //! plays some months by itself, saves a screenshot, and exits. With `--bench` it
 //! first measures how fast it draws, as fast as it can, and when it hitched:
@@ -33,6 +34,8 @@ struct Shot {
     trap: bool,
     /// Leave the month's dilemma open over the map.
     dilemma: bool,
+    /// Once the war is over, show what came after it.
+    after: bool,
 }
 
 impl Plugin for DevPlugin {
@@ -53,6 +56,7 @@ impl Plugin for DevPlugin {
             help: has_flag("--help-open"),
             trap: has_flag("--trap"),
             dilemma: has_flag("--dilemma"),
+            after: has_flag("--after"),
         })
         .add_systems(Update, (autoplay, stage, shoot).chain());
         if benching {
@@ -122,6 +126,7 @@ fn stage(
         },
         show_help: shot.help,
         dilemma_aside: !shot.dilemma,
+        aftermath: shot.after,
     });
     if *done || playing(&shot, &session) {
         return;

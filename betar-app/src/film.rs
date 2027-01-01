@@ -86,6 +86,8 @@ fn start_film(
     }
 }
 
+// A Bevy system takes each resource it touches as an argument.
+#[allow(clippy::too_many_arguments)]
 fn run_film(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,

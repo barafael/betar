@@ -251,3 +251,63 @@ pub fn reckon(s: &GameState) -> Option<Reckoning> {
         measures,
     })
 }
+
+/// What came after the war as it went in history, whatever came of this one:
+/// the page after the ending. Each is a heading and what the sources tell,
+/// with their doubts where the sources are doubted.
+pub const AFTERMATH: [(&str, &str); 8] = [
+    (
+        "Betar",
+        "Fell in the summer of 135 CE, by tradition on 9 Av. Shimon ben Kosiba died in its \
+         defence; the last rebels hid in the desert caves above the Dead Sea.",
+    ),
+    (
+        "The toll",
+        "Cassius Dio counts 50 forts and 985 villages razed and 580,000 killed in battle, more \
+         by hunger and disease. His figures may be swollen, but the Judean hill villages were \
+         largely abandoned.",
+    ),
+    (
+        "The exile",
+        "Thousands were sold as slaves at the market by Abraham's tent near Hebron, or shipped \
+         to Egypt. Survivors fled abroad, and for eighteen centuries the weight of Jewish life \
+         lay in the diaspora, from Babylonia to Rome.",
+    ),
+    (
+        "Jerusalem",
+        "Rebuilt as the Roman colony Aelia Capitolina. Jews were barred from it on pain of \
+         death; by the 4th century they came once a year, on 9 Av, to mourn the Temple.",
+    ),
+    (
+        "The name",
+        "To smite the Jews, Rome struck their name from the land: the province of Judaea became \
+         Syria Palaestina, after the Philistines of old, Israel's enemies.",
+    ),
+    (
+        "The decrees",
+        "Rabbinic tradition remembers bans on circumcision, Torah teaching and ordination, and \
+         martyrs: Akiva, Hanina ben Teradion. Antoninus Pius, Hadrian's heir, let Jews \
+         circumcise their sons again.",
+    ),
+    (
+        "The Galilee",
+        "The sages gathered again at Usha, and the Galilee became the heart of Jewish life in \
+         the land. There, about 200 CE, Judah ha-Nasi set down the Mishnah.",
+    ),
+    (
+        "His name",
+        "The rabbis called him Bar Koziba, son of the lie; Christians, Bar Kokhba, son of the \
+         star. His own letters, found in the desert caves in 1951-61, say Shimon ben Kosiba.",
+    ),
+];
+
+/// The line that leads into what came after, from how this war ended.
+pub fn after(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Established => {
+            "Your Judea stands. History's did not: the revolt ended at Betar, the last great \
+             Jewish war against Rome."
+        }
+        _ => "The revolt ended at Betar, the last great Jewish war against Rome.",
+    }
+}

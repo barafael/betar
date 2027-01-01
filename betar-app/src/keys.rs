@@ -82,6 +82,14 @@ pub fn hotkeys(
     let escape = keys.just_pressed(KeyCode::Escape);
 
     if session.state().outcome.is_some() {
+        // What came after the war, for the war and not the puzzle.
+        if session.state().goal == Goal::War {
+            if keys.just_pressed(KeyCode::KeyA) {
+                screen.aftermath = !screen.aftermath;
+            } else if escape {
+                screen.aftermath = false;
+            }
+        }
         if confirm {
             let next = session.again();
             session::start(&mut session, &mut screen, &mut new_game, next);

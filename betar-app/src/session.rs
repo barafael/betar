@@ -26,6 +26,8 @@ pub struct Screen {
     pub show_help: bool,
     /// The month's dilemma is set aside to look at the map first.
     pub dilemma_aside: bool,
+    /// Once the war is over: the page of what came after it in history.
+    pub aftermath: bool,
 }
 
 impl Default for Screen {
@@ -34,6 +36,7 @@ impl Default for Screen {
             selected: None,
             show_help: true,
             dilemma_aside: false,
+            aftermath: false,
         }
     }
 }
@@ -194,6 +197,7 @@ pub fn start(
     *session = s;
     screen.selected = None;
     screen.dilemma_aside = false;
+    screen.aftermath = false;
     new_game.write(NewGame);
 }
 
