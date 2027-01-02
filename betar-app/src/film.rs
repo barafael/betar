@@ -4,7 +4,7 @@
 //! (or Enter) goes on at once, Esc leaves for a game of one's own.
 
 use crate::camera::View;
-use crate::session::{self, NewGame, Screen, Session};
+use crate::session::{self, NewGame, Play, Screen, Session};
 use betar_rules::history::{self, Beat};
 use betar_rules::{Effect, Goal};
 use bevy::prelude::*;
@@ -86,17 +86,13 @@ fn start_film(
     }
 }
 
-// A Bevy system takes each resource it touches as an argument.
-#[allow(clippy::too_many_arguments)]
 fn run_film(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     film: Option<ResMut<Film>>,
-    mut session: ResMut<Session>,
-    mut screen: ResMut<Screen>,
+    mut play: Play,
     mut view: Single<&mut View>,
-    mut new_game: MessageWriter<NewGame>,
 ) {
     let Some(mut film) = film else { return };
     // Leaving, or once it is over, playing on: a war of one's own.
@@ -106,11 +102,16 @@ fn run_film(
             && keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space]));
     if leave {
         commands.remove_resource::<Film>();
-        session::start(&mut session, &mut screen, &mut new_game, Session::new());
-        screen.show_help = true;
+        play.start(Session::new());
+        play.screen.show_help = true;
         info!("Historical replay closed. Starting new game.");
         return;
     }
+    let Play {
+        mut session,
+        mut screen,
+        ..
+    } = play;
     if film.over() {
         return;
     }

@@ -4,7 +4,7 @@
 use betar_rules::{
     Dice, Effect, GameState, Goal, Intent, Order, Posture, RegionId, apply_effect, rome, scenario,
 };
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 use std::sync::OnceLock;
 
 /// Pause between Roman moves, so they can be followed.
@@ -199,6 +199,21 @@ pub fn start(
     screen.dilemma_aside = false;
     screen.aftermath = false;
     new_game.write(NewGame);
+}
+
+/// The game and what is shown of it, with the means to start another.
+#[derive(SystemParam)]
+pub struct Play<'w> {
+    pub session: ResMut<'w, Session>,
+    pub screen: ResMut<'w, Screen>,
+    new_game: MessageWriter<'w, NewGame>,
+}
+
+impl Play<'_> {
+    /// Starts another game, as [`start`] does.
+    pub fn start(&mut self, s: Session) {
+        start(&mut self.session, &mut self.screen, &mut self.new_game, s);
+    }
 }
 
 fn play_romans(

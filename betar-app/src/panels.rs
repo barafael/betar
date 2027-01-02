@@ -12,7 +12,7 @@ use betar_rules::{
     GameState, Intent, MAX_EXPOSURE, MAX_NOISE, MAX_SUPPORT, MAX_TUNNELS, MAX_WRATH, ORDERS, Order,
     Posture, RegionId, STARVING, news, posture_preview, preview, rome,
 };
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 
 pub struct PanelsPlugin;
 
@@ -214,7 +214,19 @@ fn press<'a>(
     let padding = UiRect::axes(Val::Px(6.0), Val::Px(3.0));
     let mut b = p.spawn(hud::button(Lit::plain(), padding));
     let face = |f: &mut ChildSpawnerCommands, color: Color| match note {
-        Some((note, c)) => hud::noted(f, fonts, title, bold, size, color, note, c, 285.0),
+        Some((text, color_of_note)) => hud::noted(
+            f,
+            fonts,
+            title,
+            bold,
+            size,
+            color,
+            hud::Note {
+                text,
+                color: color_of_note,
+                width: 285.0,
+            },
+        ),
         None => hud::face(f, fonts, title, bold, size, color),
     };
     match ask {
@@ -466,19 +478,25 @@ fn blocks(s: &GameState, r: RegionId, intents: &[Intent]) -> Vec<Block> {
     b
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The region's panel: its paper, and the body its blocks go in.
+#[derive(SystemParam)]
+struct RegionPanel<'w, 's> {
+    sheet: Single<'w, 's, (Entity, &'static mut Node), With<RegionSheet>>,
+    body: Single<'w, 's, Entity, With<RegionBody>>,
+}
+
 fn region(
     mut commands: Commands,
     fonts: Res<Fonts>,
     session: Res<Session>,
     screen: Res<Screen>,
     film: Option<Res<Film>>,
-    sheet: Single<(Entity, &mut Node), With<RegionSheet>>,
-    body: Single<Entity, With<RegionBody>>,
+    panel: RegionPanel,
     mut shown: Local<Option<(Option<RegionId>, Vec<Block>)>>,
 ) {
     // The film gives its own orders.
     let r = screen.selected.filter(|_| film.is_none());
+    let RegionPanel { sheet, body } = panel;
     let (entity, mut node) = sheet.into_inner();
     shows(&mut node, r.is_some());
     // Another place: its panel slides in a little from the right.

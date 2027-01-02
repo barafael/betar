@@ -567,9 +567,11 @@ fn spawn_press<'a>(
             bold,
             press.size,
             color,
-            note,
-            *c,
-            380.0,
+            hud::Note {
+                text: note,
+                color: *c,
+                width: 380.0,
+            },
         ),
         None => hud::face(f, fonts, &press.text, bold, press.size, color),
     });

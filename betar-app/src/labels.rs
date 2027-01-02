@@ -10,7 +10,7 @@ use crate::ui;
 use crate::units::ColumnView;
 use betar_rules::{Kind, RegionId, Why};
 use bevy::picking::hover::Hovered;
-use bevy::prelude::*;
+use bevy::{ecs::system::SystemParam, prelude::*};
 
 pub struct LabelsPlugin;
 
@@ -167,34 +167,64 @@ fn put(text: &mut Mut<impl std::ops::DerefMut<Target = String>>, to: String) {
     }
 }
 
-/// Keeps what the labels say in step with the game.
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
-fn write(
-    session: Res<Session>,
-    screen: Res<Screen>,
-    mut places: Query<(
-        &PlaceLabel,
-        &Children,
-        &mut BackgroundColor,
-        &mut BorderColor,
-        &mut Node,
-        &Hovered,
-    )>,
-    columns: Query<(&ColumnLabel, &Children, &Hovered)>,
-    views: Query<&ColumnView>,
-    mut heads: Query<(&mut Text, &mut TextColor, Option<&Children>), With<Head>>,
-    mut lines: Query<&mut Text, (With<Line>, Without<Head>)>,
-    mut spans: Query<&mut TextSpan>,
-    mut whys: Query<
-        (&mut Text, &mut Node),
+/// The labels themselves: of places, of columns, and the columns they name.
+#[derive(SystemParam)]
+struct Labels<'w, 's> {
+    places: Query<
+        'w,
+        's,
         (
-            With<Reason>,
-            Without<Head>,
-            Without<Line>,
-            Without<PlaceLabel>,
+            &'static PlaceLabel,
+            &'static Children,
+            &'static mut BackgroundColor,
+            &'static mut BorderColor,
+            &'static mut Node,
+            &'static Hovered,
         ),
     >,
-) {
+    columns: Query<'w, 's, (&'static ColumnLabel, &'static Children, &'static Hovered)>,
+    views: Query<'w, 's, &'static ColumnView>,
+}
+
+/// The texts within the labels.
+#[derive(SystemParam)]
+struct Texts<'w, 's> {
+    heads: Query<
+        'w,
+        's,
+        (
+            &'static mut Text,
+            &'static mut TextColor,
+            Option<&'static Children>,
+        ),
+        With<Head>,
+    >,
+    lines: Query<'w, 's, &'static mut Text, (With<Line>, Without<Head>)>,
+    spans: Query<'w, 's, &'static mut TextSpan>,
+    whys: Query<'w, 's, (&'static mut Text, &'static mut Node), OnlyReasons>,
+}
+
+/// The reasons under column labels, apart from every other text and label.
+type OnlyReasons = (
+    With<Reason>,
+    Without<Head>,
+    Without<Line>,
+    Without<PlaceLabel>,
+);
+
+/// Keeps what the labels say in step with the game.
+fn write(session: Res<Session>, screen: Res<Screen>, labels: Labels, texts: Texts) {
+    let Labels {
+        mut places,
+        columns,
+        views,
+    } = labels;
+    let Texts {
+        mut heads,
+        mut lines,
+        mut spans,
+        mut whys,
+    } = texts;
     let s = session.state();
     for (label, children, mut fill, mut border, mut node, hovered) in &mut places {
         let reg = s.region(label.0);

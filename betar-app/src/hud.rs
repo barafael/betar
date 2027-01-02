@@ -217,10 +217,17 @@ pub fn face(
     });
 }
 
+/// What pressing a button does, written small inside it: the text, its color,
+/// and the width it wraps within.
+pub struct Note<'a> {
+    pub text: &'a str,
+    pub color: Color,
+    pub width: f32,
+}
+
 /// The face of a button with what pressing it does written small beneath the
 /// title, inside the button, so that the consequence belongs to the action.
-/// The note wraps within `width`; a number stays centered on both lines.
-#[allow(clippy::too_many_arguments)]
+/// The note wraps within its width; a number stays centered on both lines.
 pub fn noted(
     p: &mut ChildSpawnerCommands,
     fonts: &Fonts,
@@ -228,10 +235,13 @@ pub fn noted(
     bold: bool,
     size: f32,
     color: Color,
-    note: &str,
-    note_color: Color,
-    width: f32,
+    note: Note,
 ) {
+    let Note {
+        text: note,
+        color: note_color,
+        width,
+    } = note;
     let (n, rest) = match numbered(title) {
         Some((n, rest)) => (Some(n), rest),
         None => (None, title),
